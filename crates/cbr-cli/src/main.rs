@@ -45,7 +45,10 @@
 //! `context --loop <item>=investigate` asks the provider to investigate that
 //! item's file a turn at a time, through the loop's extension,
 //! `combraton.github.io/cbr-loop`, which the command lists in `requires`: a
-//! provider that does not run loops refuses the request.
+//! provider that does not run loops refuses the request. `<item>` must be
+//! one of the command's own `--want <item>=source:<path>` items, and each
+//! turn spends one unit of `--investigation N`, the request's investigation
+//! limit, from what the compile's own questions left of it.
 
 mod context;
 mod evidence;
