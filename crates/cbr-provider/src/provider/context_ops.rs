@@ -1588,10 +1588,12 @@ impl Provider {
                 context: None,
             }
             .digest();
-            return Ok(Asked::Answered(match self.retained(&wanted, assist)? {
-                Some(answer) => answer,
-                None => crate::derivation::Answer::Unmet(crate::derivation::NOT_RETAINED),
-            }));
+            return Ok(Asked::Answered(
+                match self.retained(&wanted, assist, false)? {
+                    Some(answer) => answer,
+                    None => crate::derivation::Answer::Unmet(crate::derivation::NOT_RETAINED),
+                },
+            ));
         }
 
         let asking = || {
@@ -2794,7 +2796,7 @@ impl Provider {
                 context: None,
             }
             .digest();
-            return Ok(match self.retained(&wanted, assist)? {
+            return Ok(match self.retained(&wanted, assist, false)? {
                 Some(crate::derivation::Answer::Chose(id)) => {
                     match ids.iter().position(|offered| *offered == id) {
                         Some(index) if index < found.len() => Assisted::Chose(index),
@@ -2945,10 +2947,21 @@ impl Provider {
     /// act of destroying evidence, and its object can still be on disk
     /// until collection runs: answering from one would serve what
     /// somebody ordered destroyed.
+    ///
+    /// **A loop's turn is answered only from a record sealed with a
+    /// readable set** (m5b), which is what `set_required` asks for: every
+    /// turn record a loop seals carries one, so a record without it — a
+    /// client's upload, which has no way to give one, or a defect's —
+    /// answers no turn. The caller says so, not the record: a record's
+    /// question digest is what it states, not what its members hash to, so
+    /// a record without a set cannot be trusted to say it is not a turn's.
+    /// A selection's or a discovery step's question may still be answered
+    /// by a record sealed before m4d, which had none.
     fn retained(
         &self,
         question: &str,
         assist: &Assist<'_>,
+        set_required: bool,
     ) -> Result<Option<crate::derivation::Answer>, TickError> {
         let mut agreed: Option<crate::derivation::Answer> = None;
         for (id, value) in self.store.subjects_of_kind(crate::evidence::ARTIFACT)? {
@@ -2960,6 +2973,9 @@ impl Provider {
                 continue;
             }
             if !context::is_null(at(&record, &["purge"])) {
+                continue;
+            }
+            if set_required && context::is_null(at(&record, &["readable_under"])) {
                 continue;
             }
             if !crate::derivation::covers(
@@ -3031,18 +3047,19 @@ impl Provider {
         // reveals nothing of another the same request named, and a reader
         // who may read this one is owed it.
         let under = crate::derivation::readable_under(assist.view, assist.claims, evidence);
-        self.seal_derivation_under(tick, record, under)?;
+        self.seal_derivation_under(tick, record, under, None)?;
         Ok(())
     }
 
     /// [`Self::seal_derivation`], under a readable set the caller resolved:
-    /// a loop's turn record is sealed under the loop's (m5b). Returns the
-    /// record's artifact id.
+    /// a loop's turn record is sealed under the loop's, and names the loop
+    /// it is a turn of (m5b). Returns the record's artifact id.
     fn seal_derivation_under(
         &self,
         tick: &mut Tick,
         record: &Value,
         under: Value,
+        loop_id: Option<&str>,
     ) -> Result<String, TickError> {
         let bytes = crate::derivation::bytes(record);
         let digest = cbr_encoding::digest_bytes(&bytes);
@@ -3051,7 +3068,7 @@ impl Provider {
         if self.store.revision(&artifact_key)? != 0 || tick.batch.written(&artifact_key).is_some() {
             return Ok(id);
         }
-        let payload = crate::derivation::descriptor(record, &digest, bytes.len());
+        let payload = crate::derivation::descriptor(record, &digest, bytes.len(), loop_id);
         let descriptor = crate::evidence::parse_descriptor(&payload, &self.config.principal)?;
         self.store.publish_object(&digest, &bytes)?;
         let sealed = object(vec![

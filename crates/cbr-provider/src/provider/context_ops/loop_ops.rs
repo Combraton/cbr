@@ -87,6 +87,18 @@ fn cited(support: &[String]) -> Vec<&str> {
     once
 }
 
+/// What a store holds under a checkpoint's id
+/// ([`Provider::sealed_checkpoint`]).
+enum Sealed {
+    /// Nothing: the state is not yet sealed.
+    Nothing,
+    /// A loop's state: the digest of its bytes, and the state they hold.
+    State(String, Box<Checkpoint>),
+    /// Something that is not a loop's state, which a loop may not stand on
+    /// and cannot seal its own state beside: [`inv::CHECKPOINT_DIVERGED`].
+    NotAState,
+}
+
 impl Provider {
     /// **The `loop` step**: start the loop if it has no record, take one
     /// turn if it is running, and once it has ended carry its findings.
@@ -349,7 +361,8 @@ impl Provider {
     ///
     /// **The checkpoint is named by its working state**, so its bytes may
     /// be ones another loop sealed on reaching the same state; they are
-    /// read only to be that state, which this loop reached itself.
+    /// read only to be that state, which this loop reached itself, and
+    /// [`Self::sealed_checkpoint`] holds them to it.
     fn loop_checkpoint(
         &self,
         tick: &Tick,
@@ -366,6 +379,28 @@ impl Provider {
         }
         let id = text(record, &["checkpoint", "id"]);
         let digest = text(record, &["checkpoint", "digest"]);
+        Ok(match self.sealed_checkpoint(tick, id)? {
+            // The bytes the loop's pointer names, and no others.
+            Sealed::State(sealed, checkpoint) if sealed == digest => Ok(*checkpoint),
+            _ => Err(inv::CHECKPOINT_DIVERGED),
+        })
+    }
+
+    /// **What is sealed under a checkpoint's id, and whether it is a state
+    /// a loop may stand on.** Both a resume and a checkpoint about to be
+    /// sealed ask this, a rebuild's included, so a rebuilt state is
+    /// compared with the sealed one here.
+    ///
+    /// Four things make it a loop's. It is **sealed**, and **not purged**:
+    /// a purge destroys evidence, and a loop standing on a purged state
+    /// would carry what somebody ordered destroyed. It carries a **readable
+    /// set**, as everything a loop seals does from its first revision, so
+    /// one without it is a client's upload or a defect's. And its bytes are
+    /// **the working state its id names**: the id is that state's digest,
+    /// and anything else under it — a client that worked out a loop's
+    /// first state and sealed other bytes there first, or bytes changed at
+    /// rest — is not this state, however well its digests agree with it.
+    fn sealed_checkpoint(&self, tick: &Tick, id: &str) -> Result<Sealed, TickError> {
         let artifact_key = crate::evidence::artifact_key(id);
         let sealed = match tick.batch.written(&artifact_key) {
             Some(write) => Some(parse_record(&write.value)?),
@@ -375,25 +410,38 @@ impl Provider {
                 .map(|state| parse_record(&state.value))
                 .transpose()?,
         };
-        if !sealed.is_some_and(|sealed| text(&sealed, &["state"]) == "sealed") {
-            return Ok(Err(inv::CHECKPOINT_DIVERGED));
+        let Some(sealed) = sealed else {
+            return Ok(Sealed::Nothing);
+        };
+        if text(&sealed, &["state"]) != "sealed"
+            || !context::is_null(at(&sealed, &["purge"]))
+            || context::is_null(at(&sealed, &["readable_under"]))
+        {
+            return Ok(Sealed::NotAState);
         }
+        let digest = text(&sealed, &["descriptor", "digest"]).to_string();
         Ok(self
             .store
-            .read_object(digest)?
+            .read_object(&digest)?
             .filter(|bytes| cbr_encoding::digest_bytes(bytes) == digest)
             .and_then(|bytes| Checkpoint::from_bytes(&bytes))
-            .ok_or(inv::CHECKPOINT_DIVERGED))
+            .filter(|checkpoint| checkpoint.id() == id)
+            .map_or(Sealed::NotAState, |checkpoint| {
+                Sealed::State(digest, Box::new(checkpoint))
+            }))
     }
 
     /// **Seal a checkpoint**, under the loop's readable set, and return the
     /// pointer the loop record keeps: its id and the digest of its bytes.
     ///
     /// The id is the working part's digest, so a checkpoint whose working
-    /// state a store already holds is that one, and is not sealed again. In
-    /// a rebuild nothing is sealed: a rebuilt state the live run never
-    /// sealed is [`inv::CHECKPOINT_DIVERGED`]. `turn` is the turn it records,
-    /// and 0 for the plan's own; only a turn's pauses at the barrier.
+    /// state a store already holds is that one, and is not sealed again —
+    /// if it is a loop's and holds that state ([`Self::sealed_checkpoint`]),
+    /// and otherwise the loop cannot seal its state under its id and ends
+    /// [`inv::CHECKPOINT_DIVERGED`]. **In a rebuild nothing is sealed**: a
+    /// rebuilt state is the one the live run sealed or a divergence, never
+    /// a checkpoint to add. `turn` is the turn it records, and 0 for the
+    /// plan's own; only a turn's pauses at the barrier.
     fn seal_checkpoint(
         &self,
         tick: &mut Tick,
@@ -403,20 +451,11 @@ impl Provider {
     ) -> Result<Result<Value, &'static str>, TickError> {
         let id = checkpoint.id();
         let artifact_key = crate::evidence::artifact_key(&id);
-        let existing = match tick.batch.written(&artifact_key) {
-            Some(write) => Some(parse_record(&write.value)?),
-            None => self
-                .store
-                .subject(&artifact_key)?
-                .map(|state| parse_record(&state.value))
-                .transpose()?,
-        };
         let pointer = |digest: &str| object(vec![("id", string(&id)), ("digest", string(digest))]);
-        if let Some(sealed) = existing {
-            if text(&sealed, &["state"]) != "sealed" {
-                return Ok(Err(inv::CHECKPOINT_DIVERGED));
-            }
-            return Ok(Ok(pointer(text(&sealed, &["descriptor", "digest"]))));
+        match self.sealed_checkpoint(tick, &id)? {
+            Sealed::State(digest, _) => return Ok(Ok(pointer(&digest))),
+            Sealed::NotAState => return Ok(Err(inv::CHECKPOINT_DIVERGED)),
+            Sealed::Nothing => {}
         }
         if at(record, &["rebuilt"]) == &Value::Bool(true) {
             return Ok(Err(inv::CHECKPOINT_DIVERGED));
@@ -696,7 +735,7 @@ impl Provider {
         // ---- the answer: from its record in a rebuild, else asked -------
         let mut spent: Option<(Value, String)> = None;
         let answer = if matches!(serving.wire, crate::provider::Wire::Replay) {
-            match self.retained(&question.digest(), &assist)? {
+            match self.retained(&question.digest(), &assist, true)? {
                 Some(answer) => answer,
                 None => crate::derivation::Answer::Unmet(crate::derivation::NOT_RETAINED),
             }
@@ -773,6 +812,7 @@ impl Provider {
                         tick,
                         &value,
                         at(record, &["readable_under"]).clone(),
+                        Some(id),
                     )?;
                     crate::barriers::pause(crate::barriers::LOOP_TURN_AFTER_ANSWER);
                     self.work.release(&key);

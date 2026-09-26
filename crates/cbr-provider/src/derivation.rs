@@ -481,8 +481,30 @@ pub fn evidence_under(under: &Value) -> Vec<String> {
 
 /// The descriptor a derivation record is sealed with. The anchors are the
 /// job and the request it was made for, which is what makes it findable
-/// from the thing it explains.
-pub fn descriptor(record: &Value, digest: &str, size: usize) -> Value {
+/// from the thing it explains — and, for a loop's turn, the loop (m5b),
+/// which is also how the readable-set gate knows it for one of a loop's
+/// records and fails closed for it.
+pub fn descriptor(record: &Value, digest: &str, size: usize, loop_id: Option<&str>) -> Value {
+    let mut anchors = vec![
+        object(vec![
+            ("kind", string("context_job")),
+            ("id", string(text(record, &["job"]))),
+        ]),
+        object(vec![
+            ("kind", string("context_request")),
+            ("id", string(text(record, &["request"]))),
+        ]),
+        object(vec![
+            ("kind", string("model")),
+            ("id", string(text(record, &["model"]))),
+        ]),
+    ];
+    if let Some(loop_id) = loop_id {
+        anchors.push(object(vec![
+            ("kind", string(crate::investigation::LOOP_ANCHOR)),
+            ("id", string(loop_id)),
+        ]));
+    }
     object(vec![
         ("digest", string(digest)),
         ("size", Value::Int(size as i64)),
@@ -500,23 +522,7 @@ pub fn descriptor(record: &Value, digest: &str, size: usize) -> Value {
             "capture",
             object(vec![
                 ("captured_at", string(text(record, &["made_at"]))),
-                (
-                    "anchors",
-                    Value::Array(vec![
-                        object(vec![
-                            ("kind", string("context_job")),
-                            ("id", string(text(record, &["job"]))),
-                        ]),
-                        object(vec![
-                            ("kind", string("context_request")),
-                            ("id", string(text(record, &["request"]))),
-                        ]),
-                        object(vec![
-                            ("kind", string("model")),
-                            ("id", string(text(record, &["model"]))),
-                        ]),
-                    ]),
-                ),
+                ("anchors", Value::Array(anchors)),
             ]),
         ),
         (

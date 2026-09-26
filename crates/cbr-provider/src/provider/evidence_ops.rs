@@ -748,19 +748,23 @@ impl Provider {
     /// hiding is not an error.
     ///
     /// **It fails closed for what a loop seals** (m5b): a checkpoint, a
-    /// finding and a chunk a turn read are sealed with their set from the
-    /// first, so one without it is served to nobody — the provider cannot
-    /// tell it from one a defect sealed without its set, and a client
-    /// upload, which has no way to give one, is the only other way to make
-    /// one. A derivation sealed before m4d is still read as it was.
+    /// finding, a chunk a turn read and a turn's record are sealed with
+    /// their set from the first, so one without it is served to nobody —
+    /// the provider cannot tell it from one a defect sealed without its
+    /// set, and a client upload, which has no way to give one, is the only
+    /// other way to make one. A derivation sealed before m4d is still read
+    /// as it was. **A set of `null` is no set**: it names nothing to compare
+    /// a reader with, so it is not a set every reader passes.
     fn covers_derivation(
         &self,
         in_force: Option<&Grant>,
         id: &str,
         record: &Value,
     ) -> Result<bool, ProtocolError> {
-        let Some(under) = member(record, "readable_under") else {
-            return Ok(!crate::investigation::sealed_by_a_loop(id));
+        let Some(under) =
+            member(record, "readable_under").filter(|under| !matches!(under, Value::Null))
+        else {
+            return Ok(!crate::investigation::sealed_by_a_loop(id, record));
         };
         let view: Vec<String> = crate::repositories::view(&self.store, in_force)
             .map_err(|_| ProtocolError::new_internal_error())?

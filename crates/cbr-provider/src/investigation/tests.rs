@@ -920,6 +920,41 @@ fn an_answer_of_another_shape_is_not_an_answer() {
     }
 }
 
+// ---- what the gate fails closed for -------------------------------------------------
+
+#[test]
+fn a_turns_record_is_known_for_a_loops_by_the_loop_it_names_and_the_rest_by_their_ids() {
+    // The readable-set gate fails closed for everything a loop seals. A
+    // checkpoint, a finding and a chunk are known by their ids; a turn's
+    // record is a derivation, whose id says nothing more, so it is known by
+    // the loop its descriptor names. A derivation that names none may be one
+    // sealed before m4d, and is read as it was.
+    let made = cbr_encoding::parse(
+        br#"{"job":"j","request":"r","model":"m","made_at":"2026-09-26T00:00:00Z","question":{"digest":"sha256:0"}}"#,
+    )
+    .expect("a record");
+    let sealed = |loop_id: Option<&str>| {
+        object(vec![
+            (
+                "descriptor",
+                crate::derivation::descriptor(&made, "sha256:0", 1, loop_id),
+            ),
+            ("state", string("sealed")),
+        ])
+    };
+    assert!(
+        sealed_by_a_loop("der.a", &sealed(Some("loop.j.f"))),
+        "a turn's record was not known for a loop's"
+    );
+    assert!(
+        !sealed_by_a_loop("der.a", &sealed(None)),
+        "a derivation that names no loop was taken for a loop's"
+    );
+    for id in ["ckp.a", "lfd.a", "lch.a"] {
+        assert!(sealed_by_a_loop(id, &Value::Null), "{id}");
+    }
+}
+
 // ---- resume, the fifth door ---------------------------------------------------------
 
 #[test]

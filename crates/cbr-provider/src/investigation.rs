@@ -154,13 +154,24 @@ pub const FINDING_PREFIX: &str = "lfd.";
 /// The prefix of a chunk's artifact id.
 pub const CHUNK_PREFIX: &str = "lch.";
 
-/// Whether an artifact id is one a loop seals: a checkpoint, a finding or a
-/// chunk a turn read. **Each is sealed with its readable set from its first
-/// revision**, so the gate fails closed for one without it.
-pub fn sealed_by_a_loop(id: &str) -> bool {
+/// The anchor kind a turn's record names its loop by, beside the job and
+/// the request every derivation names: a turn record is a derivation, and
+/// its id says nothing more than that.
+pub const LOOP_ANCHOR: &str = "context_loop";
+
+/// Whether an artifact is one a loop seals: by its id, a checkpoint, a
+/// finding or a chunk a turn read; by the loop its descriptor names, a
+/// turn's record. **Each is sealed with its readable set from its first
+/// revision**, so the gate fails closed for one without it. A derivation
+/// that names no loop may be one sealed before m4d, which had no set, and
+/// is read as it was.
+pub fn sealed_by_a_loop(id: &str, record: &Value) -> bool {
     [CHECKPOINT_PREFIX, FINDING_PREFIX, CHUNK_PREFIX]
         .iter()
         .any(|prefix| id.starts_with(prefix))
+        || list(record, &["descriptor", "capture", "anchors"])
+            .iter()
+            .any(|anchor| text(anchor, &["kind"]) == LOOP_ANCHOR)
 }
 
 // ---- the bounds ---------------------------------------------------------------
