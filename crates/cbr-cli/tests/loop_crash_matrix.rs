@@ -19,12 +19,16 @@
 //! owner's ruling (B) is pending): with the commit's durable identity removed
 //! — the commit rebuilt on resume rather than re-sent (M12) — the last row
 //! sees two findings or a conflict; with deduplication removed for CBR's own
-//! commands (M13) it sees a typed conflict and no section. The row after it
-//! edits the recorded commit at rest: **CBR's own commands are checked as a
-//! client's are**, so it is refused at step 4 and seals nothing (S4 skips
-//! step 4 for them). **J4's second clause** is the three rows after that: a
-//! restart whose next turn fails, a cancellation and a deadline, each report
-//! no finding the loop never derived (M14 for the first, D1 for the last).
+//! commands (M13) it sees a typed conflict and no section.
+//!
+//! **CBR's own commands are checked as a client's are**, in the two rows
+//! after it. A recorded commit edited at rest is refused at step 4 and seals
+//! nothing (S4 skips step 4 for them). A finding whose id an upload took
+//! first is refused at step 7, and the loop ends in a typed conflict with no
+//! section (C3 takes the conflict as applied). **J4's second clause** is the
+//! three rows after those: a restart whose next turn fails, a cancellation
+//! and a deadline, each report no finding the loop never derived (M14 for
+//! the first, D1 for the last).
 //!
 //! **The last row is the conformance arm, a finding and not a control**:
 //! with the deduplication history gone, the recorded commit cannot be
@@ -388,6 +392,55 @@ fn a_recorded_commit_edited_at_rest_is_refused_as_a_clients_would_be_and_seals_n
         bodies(&data).len(),
         sent,
         "a model was called after the restart"
+    );
+    assert!(
+        loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
+        "the packet carries a finding whose commit was refused"
+    );
+}
+
+#[test]
+fn a_finding_whose_id_an_upload_took_first_ends_the_loop_in_a_typed_conflict_and_carries_nothing() {
+    // **The typed conflict, with no mutant.** A finding's id is its loop's,
+    // hashed, and a loop's is its job's and item's, so a client can work it
+    // out and upload under it first. The commit is prepared at revision 0,
+    // so its prepare is refused at step 7, the loop ends `commit_conflict`,
+    // and the packet carries nothing: the other upload is never taken for
+    // the loop's finding.
+    let fixture = looping::fixture(4);
+    let _provider = start(
+        &fixture,
+        &looping::script(&[first_turn(), finishing_turn()]),
+    );
+    let loop_id = format!("loop.{REQUEST}.{}", looping::ITEM);
+    let digest = cbr_encoding::digest_bytes(loop_id.as_bytes());
+    let finding = format!("lfd.{}", digest.trim_start_matches("sha256:"));
+    const TAKEN: &[u8] = br#"{"taken":"first, by another upload"}"#;
+    looping::upload_as_owner(&fixture, &finding, TAKEN).expect("the owner's upload");
+    submit(&fixture, REQUEST, limit_for(12));
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+
+    let data = fixture.data();
+    let record = the_loop(&data);
+    assert_eq!(
+        record.get("id").and_then(cbr_encoding::Value::as_str),
+        Some(loop_id.as_str()),
+        "the premise: the loop's id is the one the upload worked out"
+    );
+    assert_eq!(
+        bodies_showing(&data, 2).len(),
+        1,
+        "the premise: the loop reached the turn that finishes it"
+    );
+    assert_eq!(end_reason(&record), "commit_conflict", "{record:?}");
+    assert!(!committed(&record), "a refused commit says it committed");
+    let found = artifacts(&data, "lfd.");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        looping::digest_of(&found[0].1),
+        cbr_encoding::digest_bytes(TAKEN),
+        "the loop's commit changed the upload it collided with"
     );
     assert!(
         loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
