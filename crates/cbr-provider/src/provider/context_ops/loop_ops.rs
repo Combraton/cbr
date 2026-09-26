@@ -62,14 +62,10 @@ use crate::store::{Change, ProviderWrite, SubjectKey};
 
 /// The selector a turn's question is recorded under: the loop's format, its
 /// item and the turn, so a record says which turn of which item it answers.
+/// **Unambiguous**: the turn is digits alone, so the last `:turn:` ends the
+/// item, whatever the item holds.
 fn selector(item: &str, turn: usize) -> String {
     format!("loop/1:{item}:turn:{turn}")
-}
-
-/// The loop an item of a job runs as. One per item of a job, readable, and
-/// bounded to an identifier.
-pub(super) fn loop_id(job: &str, item: &str) -> String {
-    crate::ids::bounded("loop.", &format!("{job}.{item}"))
 }
 
 fn record_key(id: &str) -> SubjectKey {
@@ -133,6 +129,18 @@ impl Provider {
         let Some((_, mut record)) = self.tick_record(tick, inv::RECORD_KIND, &id)? else {
             return Err(TickError::Protocol(ProtocolError::new_internal_error()));
         };
+        // **Only the job's own record is acted on**, the one `start_loop`
+        // writes: another's is neither advanced, ended nor carried, and the
+        // job says why its loop did not run.
+        let job_id = self.loop_job(tick, job)?;
+        if !inv::owned_by(&record, &job_id, text(argument, &["item"])) {
+            eprintln!(
+                "cbr-provider: loop {id}: its record names another job or item; the loop does \
+                 not run, and the record is left as it is"
+            );
+            context::set_in(job, "loop", "refused", string(inv::NOT_ITS_OWN));
+            return Ok(true);
+        }
         match text(&record, &["state"]) {
             "ended" => {
                 // **Carried only once the commit applied**, or, in a rebuild,
@@ -152,6 +160,20 @@ impl Provider {
                 Ok(false)
             }
         }
+    }
+
+    /// The id of the job a loop step runs in, as a loop record names it:
+    /// the job of the request that started the job, which for a loop's job
+    /// is its only request.
+    fn loop_job(&self, tick: &Tick, job: &Value) -> Result<String, TickError> {
+        let request = strings(job, "requests")
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        Ok(self
+            .tick_record(tick, REQUEST, &request)?
+            .map(|(_, record)| text(&record, &["job"]).to_string())
+            .unwrap_or_default())
     }
 
     /// Write the loop's record, and seal checkpoint 0 with the plan in it —
@@ -1235,9 +1257,13 @@ impl Provider {
     /// **A cancelled request's loop ends `cancelled`** when no other request
     /// subscribes to its job ([`Self::loop_ended_with`]). The change, if
     /// there is one, for the cancel's own commit.
-    pub(super) fn loop_cancelled(&self, job: &Value) -> Result<Option<Change>, ProtocolError> {
+    pub(super) fn loop_cancelled(
+        &self,
+        job: &Value,
+        job_id: &str,
+    ) -> Result<Option<Change>, ProtocolError> {
         Ok(self
-            .loop_ended_with(job, inv::CANCELLED)?
+            .loop_ended_with(job, job_id, inv::CANCELLED)?
             .map(|(key, record)| Change {
                 key,
                 value: context::canonical(&record),
@@ -1250,11 +1276,13 @@ impl Provider {
     /// committed, a commit it recorded and has not sent included. Nothing
     /// advances a loop whose job has ended, so one left running would be
     /// running for ever. `None` when the job runs no loop, or its loop has
-    /// no record or has ended already. The key and the ended record, for
-    /// the caller's own commit.
+    /// no record, its record is not its own ([`inv::owned_by`]), or it has
+    /// ended already. The key and the ended record, for the caller's own
+    /// commit.
     pub(super) fn loop_ended_with(
         &self,
         job: &Value,
+        job_id: &str,
         reason: &str,
     ) -> Result<Option<(SubjectKey, Value)>, ProtocolError> {
         let id = text(job, &["loop", "id"]);
@@ -1265,6 +1293,13 @@ impl Provider {
             return Ok(None);
         };
         let mut record = parse_record(&state.value)?;
+        if !inv::owned_by(&record, job_id, text(job, &["loop", "item"])) {
+            eprintln!(
+                "cbr-provider: loop {id}: its record names another job or item; job {job_id} \
+                 ends without it, and the record is left as it is"
+            );
+            return Ok(None);
+        }
         if text(&record, &["state"]) == "ended" {
             return Ok(None);
         }

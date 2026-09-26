@@ -963,6 +963,69 @@ fn a_turns_record_is_known_for_a_loops_by_the_loop_it_names_and_the_rest_by_thei
     }
 }
 
+// ---- a loop's id, and whose record it is ---------------------------------------------
+
+#[test]
+fn no_two_jobs_and_items_name_one_loop_or_one_finding() {
+    // **The id is injective**: pairs a separator would have joined into one
+    // string, and the longest a request and an item can be, are each their
+    // own loop, and so their own finding.
+    let longest = "j".repeat(128);
+    let pairs = [
+        ("a", "b.c"),
+        ("a.b", "c"),
+        ("a", "b"),
+        ("a.b", ""),
+        ("", "a.b"),
+        ("a:b", "c"),
+        ("a", "b:c"),
+        ("a~b", "c"),
+        ("a", "b~c"),
+        (longest.as_str(), longest.as_str()),
+        (longest.as_str(), "j"),
+    ];
+    let mut loops: Vec<String> = pairs.iter().map(|(job, item)| loop_id(job, item)).collect();
+    for id in &loops {
+        assert!(id.starts_with(LOOP_PREFIX), "{id}");
+        assert!(
+            crate::envelope::is_identifier(id),
+            "{id} is not an identifier"
+        );
+    }
+    let mut findings: Vec<String> = loops.iter().map(|id| finding_id(id)).collect();
+    loops.sort_unstable();
+    loops.dedup();
+    findings.sort_unstable();
+    findings.dedup();
+    assert_eq!(loops.len(), pairs.len(), "two pairs name one loop");
+    assert_eq!(findings.len(), pairs.len(), "two loops name one finding");
+    assert_eq!(
+        loop_id("a", "b.c"),
+        loop_id("a", "b.c"),
+        "an id is not stable"
+    );
+}
+
+#[test]
+fn a_record_is_its_jobs_own_only_when_it_names_that_job_and_that_item() {
+    let record = object(vec![
+        ("job", string("a")),
+        ("request", string("a")),
+        ("item", string("b.c")),
+    ]);
+    assert!(owned_by(&record, "a", "b.c"), "the job's own record");
+    for (job, item) in [("a.b", "c"), ("a", "c"), ("b", "b.c"), ("", "b.c")] {
+        assert!(
+            !owned_by(&record, job, item),
+            "job {job:?} item {item:?} took a record not its own"
+        );
+    }
+    assert!(
+        !owned_by(&Value::Null, "", ""),
+        "a record naming nothing is nobody's"
+    );
+}
+
 // ---- resume, the fifth door ---------------------------------------------------------
 
 #[test]

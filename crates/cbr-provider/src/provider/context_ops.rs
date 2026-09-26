@@ -3336,7 +3336,10 @@ impl Provider {
                     object(vec![
                         ("procedure", string(&looped.procedure)),
                         ("item", string(&looped.item)),
-                        ("id", string(&loop_ops::loop_id(&id, &looped.item))),
+                        (
+                            "id",
+                            string(&crate::investigation::loop_id(&id, &looped.item)),
+                        ),
                     ]),
                 );
             }
@@ -3426,7 +3429,7 @@ impl Provider {
             event: ended,
         }];
         // A loop nobody is waiting for ends with its job (m5b).
-        if !job_continues && let Some(stopped) = self.loop_cancelled(&job)? {
+        if !job_continues && let Some(stopped) = self.loop_cancelled(&job, &job_id)? {
             also.push(stopped);
         }
         let outcome = object(vec![
@@ -3845,7 +3848,9 @@ impl Provider {
                 ]),
             );
         }
-        if let Some((loop_key, looped)) = self.loop_ended_with(&job, context::PACKET_INVALID)? {
+        if let Some((loop_key, looped)) =
+            self.loop_ended_with(&job, job_id, context::PACKET_INVALID)?
+        {
             self.tick_save(&mut tick, &loop_key, &looped)?;
         }
         set(&mut job, "state", string("ended"));

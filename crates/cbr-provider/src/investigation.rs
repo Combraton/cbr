@@ -154,6 +154,38 @@ pub const FINDING_PREFIX: &str = "lfd.";
 /// The prefix of a chunk's artifact id.
 pub const CHUNK_PREFIX: &str = "lch.";
 
+/// The prefix of a loop's id, which its record is kept under.
+pub const LOOP_PREFIX: &str = "loop.";
+
+/// **The loop an item of a job runs as, and the only one**: `loop.` and the
+/// digest of the pair as canonical JSON, which is injective, so no two
+/// `(job, item)` pairs name one loop. The id was once the two joined by a
+/// dot, and request `a`'s item `b.c` and request `a.b`'s item `c` both
+/// spelled `loop.a.b.c`; a request id is its caller's choice, another
+/// principal's included. 69 characters, all inside the identifier grammar.
+///
+/// **What it derives is injective with it**: a finding is `lfd.` and the
+/// digest of this id ([`finding_id`]). A chunk is named by where it is and
+/// what it holds ([`chunk_artifact`]) and a checkpoint by its working state
+/// ([`Checkpoint::id`]), both digests of canonical JSON, so either may be
+/// one another loop reached too, and is the same bytes when it is.
+pub fn loop_id(job: &str, item: &str) -> String {
+    let digest = cbr_encoding::digest_canonical(&Value::Array(vec![string(job), string(item)]));
+    format!(
+        "{LOOP_PREFIX}{}",
+        digest.rsplit(':').next().unwrap_or(&digest)
+    )
+}
+
+/// **Whether a loop record is the one a job's loop may act on**: it names
+/// that job and that item. The id is injective, so a record under a job's
+/// loop id naming anything else is one a store was written with otherwise;
+/// the loop step and a job's ending leave it as it is, and the job says
+/// why ([`NOT_ITS_OWN`]).
+pub fn owned_by(record: &Value, job: &str, item: &str) -> bool {
+    !job.is_empty() && text(record, &["job"]) == job && text(record, &["item"]) == item
+}
+
 /// The anchor kind a turn's record names its loop by, beside the job and
 /// the request every derivation names: a turn record is a derivation, and
 /// its id says nothing more than that.
@@ -264,6 +296,10 @@ pub const CANCELLED: &str = "cancelled";
 /// The file a loop was to read is not at the basis, or is not a file CBR
 /// reads: the same reason an item carries for it.
 pub const SOURCE_ABSENT: &str = "source_absent_at_basis";
+/// The record under a job's loop id names another job or item, so the job's
+/// loop does not run: set on the job, since the record is not the job's to
+/// write ([`owned_by`]).
+pub const NOT_ITS_OWN: &str = "loop_record_not_its_own";
 /// The plan the file partitions into at resume is not the one sealed in
 /// the checkpoint: the bytes at the pinned tree, or the partitioner, moved.
 pub const PLAN_DIVERGED: &str = "loop_plan_diverged";
