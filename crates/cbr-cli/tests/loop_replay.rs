@@ -14,11 +14,15 @@
 //! asked live in a store of its own.
 //!
 //! A rebuild **stops at the first turn it cannot answer** — nothing
-//! retained, or two records that disagree — because every later turn's
-//! question includes that turn's answer; a record with no readable set, a
+//! retained, two records that disagree, or a record it cannot read —
+//! because every later turn's question includes that turn's answer; a record with no readable set, a
 //! client's upload, answers no turn. And it **stops at the first state no
 //! checkpoint it may stand on holds** — purged, or never sealed — and seals
 //! none of its own.
+//!
+//! **A turn's question is what it was shown**, the working part of the
+//! checkpoint before it, and not what the runtime only counted: the same
+//! loop asks the same questions in two stores whose clocks differ.
 //!
 //! **No model is called.** The live runs are the `model.fake` control; the
 //! rebuild's transport panics if reached.
@@ -316,4 +320,132 @@ fn a_rebuild_that_reaches_a_state_no_checkpoint_holds_ends_diverged_and_seals_no
         "a rebuild sealed a checkpoint"
     );
     assert_eq!(artifacts(&data, "lfd.").len(), found, "a rebuild committed");
+}
+
+#[test]
+fn a_rebuild_stops_at_the_first_turn_whose_record_it_cannot_read() {
+    // **A record this build cannot read is a failure with a name**, not an
+    // answer read as far as it goes. Turn 2's record is edited at rest to
+    // answer with a finding one byte over `FINDING_BYTES`, every digest made
+    // to agree: it still states turn 2's question, and answers it with more
+    // than a turn may. The rebuild stops there, as it stops where nothing is
+    // retained.
+    let replayed = warmed(&three_turns());
+    let data = replayed.data();
+    let (second, _) = turn_records_on_disk(&data)
+        .into_iter()
+        .find(|(id, _)| turn_of(&data, id) == Some(2))
+        .expect("turn 2's record");
+    let (_, record) = artifacts(&data, &second)
+        .into_iter()
+        .next()
+        .expect("its row");
+    let mut over = looping::sealed_on_disk(&data, &record);
+    let Value::Array(findings) = looping::member_at(&mut over, &["answer", "turn", "findings"])
+    else {
+        panic!("turn 2 answered findings")
+    };
+    *looping::member_at(&mut findings[0], &["statement"]) =
+        Value::String("x".repeat(looping::bound("FINDING_BYTES") + 1));
+    let bytes = cbr_encoding::to_canonical(&over);
+    let digest = looping::publish_while_stopped(&data, &bytes);
+    looping::edit_while_stopped(&data, "evidence.artifact", &second, |record| {
+        *looping::member_at(record, &["descriptor", "digest"]) = Value::String(digest.clone());
+        *looping::member_at(record, &["descriptor", "size"]) = Value::Int(bytes.len() as i64);
+    });
+    let (sealed, found) = (checkpoints(&replayed), artifacts(&data, "lfd.").len());
+
+    let _rebuilding = replayed.start_replaying();
+    submit(&replayed, "probe", limit_for(12));
+    settle(&replayed, "probe");
+    assert_eq!(
+        end_reason(&loop_of(&data, "probe")),
+        "model_record_unreadable",
+        "a rebuild read past a turn record it cannot read"
+    );
+    assert!(loop_sections(&sealed_packet(&replayed, "probe")).is_empty());
+    assert_eq!(
+        checkpoints(&replayed),
+        sealed,
+        "a rebuild sealed a checkpoint"
+    );
+    assert_eq!(artifacts(&data, "lfd.").len(), found, "a rebuild committed");
+}
+
+/// The loop run live in a store of its own whose clock reads `instant`, and
+/// every turn's question digest, by turn.
+fn questions_asked_at(instant: &str) -> (Fixture, Vec<(usize, String)>) {
+    let fixture = looping::fixture(4);
+    let clock = fixture.directory.path().join("clock");
+    looping::set_clock(&clock, instant);
+    let running = looping::start_with_members(
+        &fixture,
+        &looping::script(&three_turns()),
+        &[],
+        &format!(r#""clock":{{"file":"{}"}}"#, clock.display()),
+    );
+    let mut arguments = looping::loop_arguments(&fixture, "probe", limit_for(12));
+    let deadline = format!("{}T23:00:00Z", &instant[..10]);
+    arguments.extend(["--deadline".to_string(), deadline]);
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let submitted = fixture.cbr(&arguments);
+    assert!(
+        submitted.status.success(),
+        "submit: {}",
+        String::from_utf8_lossy(&submitted.stderr)
+    );
+    settle(&fixture, "probe");
+    running.stop();
+    let data = fixture.data();
+    let mut asked: Vec<(usize, String)> = turn_records_on_disk(&data)
+        .into_iter()
+        .map(|(id, _)| {
+            let (_, record) = artifacts(&data, &id).into_iter().next().expect("its row");
+            let sealed = looping::sealed_on_disk(&data, &record);
+            let digest = sealed
+                .get("question")
+                .and_then(|question| question.get("digest"))
+                .and_then(Value::as_str)
+                .expect("a question digest")
+                .to_string();
+            (turn_of(&data, &id).expect("its turn"), digest)
+        })
+        .collect();
+    asked.sort();
+    (fixture, asked)
+}
+
+#[test]
+fn a_turns_question_is_what_it_was_shown_and_not_when_its_checkpoint_was_sealed() {
+    // **A turn's question covers the working state it was shown, and nothing
+    // the runtime only counted.** The same loop, run in two stores whose
+    // clocks differ by a day, seals checkpoints whose accounting differs —
+    // the instant, above all — and asks every turn the same question in
+    // both. A harness that compares records across stores, as m5h's must,
+    // depends on it.
+    let (first, day_one) = questions_asked_at("2030-01-01T00:00:00Z");
+    let (second, day_two) = questions_asked_at("2030-01-02T00:00:00Z");
+    let made_at = |fixture: &Fixture| {
+        let (_, checkpoint) = looping::first_checkpoint(&fixture.data());
+        checkpoint
+            .get("accounting")
+            .and_then(|accounting| accounting.get("made_at"))
+            .and_then(Value::as_str)
+            .expect("an instant")
+            .to_string()
+    };
+    assert_ne!(
+        made_at(&first),
+        made_at(&second),
+        "the premise: the two stores' checkpoints were sealed at different instants"
+    );
+    assert_eq!(
+        day_one.iter().map(|(turn, _)| *turn).collect::<Vec<_>>(),
+        [1, 2, 3],
+        "the premise: three turns asked"
+    );
+    assert_eq!(
+        day_one, day_two,
+        "the same turn shown the same state was a different question in another store"
+    );
 }
