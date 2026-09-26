@@ -249,11 +249,21 @@ fn another_principals_loop_that_ended_early_does_not_skip_the_owners() {
 
 const REQUEST: &str = "mine";
 
+/// What of a loop record is rewritten at rest to make it not the job's own.
+#[derive(Clone, Copy)]
+enum Rewrite {
+    /// Its job, request and subscribers: another job's.
+    Job,
+    /// Its item alone: the same job's record, of another item.
+    Item,
+}
+
 /// The owner's loop, killed once its first turn is committed, and its
-/// record rewritten at rest to be another job's: what a store holds when
-/// the id the job works out names a record the job did not write. Returns
-/// the fixture, the loop's id and the record as rewritten.
-fn with_a_record_not_its_own() -> (Fixture, String, Value) {
+/// record rewritten at rest to be another job's, or another item's: what a
+/// store holds when the id the job works out names a record the job did
+/// not write. Returns the fixture, the loop's id and the record as
+/// rewritten.
+fn with_a_record_not_its_own(rewrite: Rewrite) -> (Fixture, String, Value) {
     let fixture = looping::fixture(4);
     let provider = start_with(
         &fixture,
@@ -270,13 +280,21 @@ fn with_a_record_not_its_own() -> (Fixture, String, Value) {
     assert_eq!(records.len(), 1, "the premise: one loop: {records:?}");
     let (id, record) = records[0].clone();
     assert_eq!(end_reason(&record), "", "the premise: the loop is running");
-    looping::edit_while_stopped(&data, "cbr.loop", &id, |record| {
-        for name in ["job", "request"] {
-            *looping::member_at(record, &[name]) = Value::String("another".into());
+    looping::edit_while_stopped(&data, "cbr.loop", &id, |record| match rewrite {
+        Rewrite::Job => {
+            for name in ["job", "request"] {
+                *looping::member_at(record, &[name]) = Value::String("another".into());
+            }
+            *looping::member_at(record, &["subscribers"]) =
+                Value::Array(vec![Value::String("another".into())]);
+            *looping::member_at(record, &["started_by", "request"]) =
+                Value::String("another".into());
         }
-        *looping::member_at(record, &["subscribers"]) =
-            Value::Array(vec![Value::String("another".into())]);
-        *looping::member_at(record, &["started_by", "request"]) = Value::String("another".into());
+        Rewrite::Item => {
+            assert_eq!(member(record, "job"), REQUEST, "the premise: the job's own");
+            *looping::member_at(record, &["item"]) = Value::String("another".into());
+            *looping::member_at(record, &["started_by", "item"]) = Value::String("another".into());
+        }
     });
     let rewritten = loop_records(&data)
         .into_iter()
@@ -288,7 +306,18 @@ fn with_a_record_not_its_own() -> (Fixture, String, Value) {
 
 #[test]
 fn a_loop_record_that_is_not_the_jobs_own_is_refused_and_left_as_it_is() {
-    let (fixture, id, rewritten) = with_a_record_not_its_own();
+    refused_and_left_as_it_is(Rewrite::Job);
+}
+
+#[test]
+fn a_loop_record_of_the_same_job_and_another_item_is_refused_and_left_as_it_is() {
+    // The record names this job, and another item: the job and the item
+    // are both what makes it the job's own, and neither alone does.
+    refused_and_left_as_it_is(Rewrite::Item);
+}
+
+fn refused_and_left_as_it_is(rewrite: Rewrite) {
+    let (fixture, id, rewritten) = with_a_record_not_its_own(rewrite);
     let _restarted = looping::start(&fixture, &[finishing_turn()]);
     let settled = settle(&fixture, REQUEST);
     assert_eq!(state(&settled), "ready", "{settled:?}");
@@ -329,7 +358,17 @@ fn a_job_the_guard_refuses_leaves_a_loop_record_not_its_own_as_it_is() {
     // the record there is another job's. No compile builds a packet the
     // guard refuses, so the defect is planted at rest: one of the job's
     // sections, repeated.
-    let (fixture, id, rewritten) = with_a_record_not_its_own();
+    ended_leaves_it_as_it_is(Rewrite::Job);
+}
+
+#[test]
+fn a_job_the_guard_refuses_leaves_its_own_jobs_record_of_another_item_as_it_is() {
+    // The same, for a record that names this job and another item.
+    ended_leaves_it_as_it_is(Rewrite::Item);
+}
+
+fn ended_leaves_it_as_it_is(rewrite: Rewrite) {
+    let (fixture, id, rewritten) = with_a_record_not_its_own(rewrite);
     looping::edit_while_stopped(&fixture.data(), "context.job", REQUEST, |job| {
         let Value::Array(sections) = looping::member_at(job, &["sections"]) else {
             panic!("the job's sections are not a list")

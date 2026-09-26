@@ -587,7 +587,9 @@ fn accounting_is_neither_digested_nor_shown_and_is_sealed() {
 fn a_pin_is_its_items_repository_and_tree_and_binds_the_whole_basis() {
     // **Pinned, so the rest of the basis is not lost**: two jobs whose bases
     // differ only in a repository the loop does not read pin two states,
-    // and so two checkpoints, though a turn is shown neither.
+    // and so two checkpoints, though a turn is shown neither. The item's
+    // repository is the basis's second entry, so the pin is found by its
+    // id and not taken as the first.
     let repository = |id: &str, tree: char| {
         object(vec![
             ("id", string(id)),
@@ -599,7 +601,7 @@ fn a_pin_is_its_items_repository_and_tree_and_binds_the_whole_basis() {
     let wider = object(vec![
         (
             "repositories",
-            Value::Array(vec![repository("app", 'a'), repository("other", 'c')]),
+            Value::Array(vec![repository("other", 'c'), repository("app", 'a')]),
         ),
         ("completeness", string("complete")),
     ]);
