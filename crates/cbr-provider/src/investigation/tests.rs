@@ -56,23 +56,93 @@ fn read_at_the_bound() -> Vec<String> {
         .collect()
 }
 
+/// The characters canonical JSON writes as six bytes: every control
+/// character but the five it has a short escape for, and NUL.
+fn six_byte_characters() -> Vec<char> {
+    (1u8..0x20)
+        .filter(|byte| ![0x08, 0x09, 0x0A, 0x0C, 0x0D].contains(byte))
+        .map(char::from)
+        .collect()
+}
+
+/// Text of `characters` six-byte characters, told apart by `n`: its last
+/// two characters spell `n` in the six-byte alphabet.
+fn widest_numbered(characters: usize, n: usize) -> String {
+    let alphabet = six_byte_characters();
+    let mut text = widest(characters - 2);
+    text.push(alphabet[n / alphabet.len() % alphabet.len()]);
+    text.push(alphabet[n % alphabet.len()]);
+    text
+}
+
+/// **The widest basis the protocol admits** (`context/1`'s `basis`): 64
+/// repositories, each an id and a tree of 128 characters, a dirty workspace
+/// with its snapshot digest, and an environment, a configuration and a
+/// build of 256 characters — every character one canonical JSON writes as
+/// six bytes, and every repository id its own.
+fn widest_basis() -> Value {
+    let repositories: Vec<Value> = (0..64)
+        .map(|n| {
+            object(vec![
+                ("id", string(&widest_numbered(128, n))),
+                ("tree", string(&widest_numbered(128, n))),
+                ("workspace", string("dirty")),
+                (
+                    "dirty",
+                    object(vec![("snapshot_digest", string(&digest_like('d')))]),
+                ),
+            ])
+        })
+        .collect();
+    object(vec![
+        ("repositories", Value::Array(repositories)),
+        ("environment", string(&widest(256))),
+        ("configuration", string(&widest(256))),
+        ("build", string(&widest(256))),
+        ("completeness", string("partial")),
+    ])
+}
+
+/// The repository of the widest basis a loop at every bound reads.
+fn widest_repository() -> String {
+    widest_numbered(128, 63)
+}
+
+/// What a loop's working state keeps of its job's `basis`, for a loop over
+/// an item of `repository`.
+fn pinned(basis: &Value, repository: &str) -> Value {
+    let _ = repository;
+    basis.clone()
+}
+
+/// A basis of one repository, `app`, at a tree of `tree`.
+fn one_repository(tree: char) -> Value {
+    object(vec![
+        (
+            "repositories",
+            Value::Array(vec![object(vec![
+                ("id", string("app")),
+                ("tree", string(&tree.to_string().repeat(40))),
+                ("workspace", string("clean")),
+                ("dirty", Value::Null),
+            ])]),
+        ),
+        ("completeness", string("complete")),
+    ])
+}
+
 /// A working state at every bound: the runtime's part as wide as a request
 /// and a plan let it be, and the model's part at every prose bound.
 ///
-/// **The runtime's constraints are empty here because nothing sets any
-/// yet**; whatever the runtime comes to set belongs here at its widest.
+/// **Its job's basis is the widest the protocol admits.** The runtime's
+/// constraints are empty here because nothing sets any yet; whatever the
+/// runtime comes to set belongs here at its widest.
 fn at_the_bound() -> Working {
     // The protocol bounds a path by 1,024 characters and nothing else.
     let path = widest(1024);
     Working {
         goal: task(),
-        basis: object(vec![(
-            "repositories",
-            Value::Array(vec![object(vec![
-                ("id", string(&"a".repeat(128))),
-                ("tree", string(&"f".repeat(40))),
-            ])]),
-        )]),
+        basis: pinned(&widest_basis(), &widest_repository()),
         constraints: Vec::new(),
         artifacts: vec!["a".repeat(128)],
         inspected: (0..LOOP_MAX_TURNS)
@@ -324,13 +394,7 @@ fn the_plan_reads_the_whole_file_in_whole_lines_each_within_the_read_bound() {
 fn small_working() -> Working {
     Working {
         goal: "what drains the queue".into(),
-        basis: object(vec![(
-            "repositories",
-            Value::Array(vec![object(vec![
-                ("id", string("app")),
-                ("tree", string(&"a".repeat(40))),
-            ])]),
-        )]),
+        basis: pinned(&one_repository('a'), "app"),
         constraints: vec!["read only the planned chunks".into()],
         artifacts: vec!["src.abc".into()],
         inspected: vec![Inspected {
@@ -365,7 +429,7 @@ fn each_member_changed(base: &Working) -> Vec<(&'static str, Working)> {
         ("goal", with(&|w| w.goal.push('?'))),
         (
             "basis",
-            with(&|w| w.basis = object(vec![("repositories", Value::Array(Vec::new()))])),
+            with(&|w| w.basis = pinned(&one_repository('b'), "app")),
         ),
         (
             "constraints",
@@ -450,6 +514,33 @@ fn accounting_is_neither_digested_nor_shown_and_is_sealed() {
         before.bytes(),
         later.bytes(),
         "the accounting is not sealed with the checkpoint"
+    );
+}
+
+#[test]
+fn a_turn_is_the_same_body_whatever_basis_its_job_has() {
+    // **What a turn costs cannot depend on the job's basis**, which the
+    // protocol lets run to 64 repositories of 128-character ids and trees:
+    // the arithmetic above holds only for a body the basis does not widen.
+    let narrow = Working {
+        basis: pinned(&one_repository('a'), &widest_repository()),
+        ..at_the_bound()
+    };
+    let wide = at_the_bound();
+    assert_ne!(narrow.basis, wide.basis, "the premise: two bases");
+    let body = |working: &Working| {
+        turn(
+            crate::discovery::tests::longest_model(),
+            &task(),
+            working,
+            &widest(LOOP_READ_BYTES),
+            &read_at_the_bound(),
+        )
+        .serialize(Dialect::Responses)
+    };
+    assert!(
+        body(&narrow) == body(&wide),
+        "a turn's body carries its job's basis"
     );
 }
 
