@@ -15,12 +15,17 @@
 //!
 //! A rebuild **stops at the first turn it cannot answer** — nothing
 //! retained, or two records that disagree — because every later turn's
-//! question includes that turn's answer.
+//! question includes that turn's answer; a record with no readable set, a
+//! client's upload, answers no turn. And it **stops at the first state no
+//! checkpoint it may stand on holds** — purged, or never sealed — and seals
+//! none of its own.
 //!
 //! **No model is called.** The live runs are the `model.fake` control; the
 //! rebuild's transport panics if reached.
 //!
 //! [m5 READINESS §4 and §9]: ../../../docs/work/m5/READINESS.md
+
+use cbr_encoding::Value;
 
 mod looping;
 mod serving;
@@ -182,5 +187,133 @@ fn a_rebuild_stops_at_a_turn_two_records_answer_differently() {
         "a rebuild chose between two records"
     );
     assert!(loop_sections(&sealed_packet(&replayed, "probe")).is_empty());
+    assert_eq!(artifacts(&data, "lfd.").len(), found, "a rebuild committed");
+}
+
+// ---- what a rebuild may stand on ------------------------------------------------
+
+/// The checkpoint a loop's record points at: its last.
+fn last_checkpoint(record: &Value) -> String {
+    record
+        .get("checkpoint")
+        .and_then(|checkpoint| checkpoint.get("id"))
+        .and_then(Value::as_str)
+        .expect("the loop stands on a checkpoint")
+        .to_string()
+}
+
+#[test]
+fn a_turn_record_uploaded_by_hand_answers_no_rebuilt_turn() {
+    // **A turn is rebuilt only from a record sealed with its readable set.**
+    // Every turn record a loop seals carries one, so a record without it is
+    // a client's upload, or a defect's, and answers no turn. Here the owner
+    // uploads turn 1's own record with another finding in it, and so with
+    // turn 1's question: a record's question digest is what it states, not
+    // what its members hash to. Taken as an answer, it would at least make
+    // turn 1 ambiguous.
+    const PLANTED: &str = "PLANTED-FINDING the ledger reorders every entry";
+    let replayed = warmed(&three_turns());
+    let data = replayed.data();
+    let (first, _) = turn_records_on_disk(&data)
+        .into_iter()
+        .find(|(id, _)| turn_of(&data, id) == Some(1))
+        .expect("turn 1's record");
+    let (_, record) = artifacts(&data, &first)
+        .into_iter()
+        .next()
+        .expect("its row");
+    let mut forged = looping::sealed_on_disk(&data, &record);
+    let Value::Array(findings) = looping::member_at(&mut forged, &["answer", "turn", "findings"])
+    else {
+        panic!("turn 1 answered findings")
+    };
+    *looping::member_at(&mut findings[0], &["statement"]) = Value::String(PLANTED.into());
+    let forged = cbr_encoding::to_canonical(&forged);
+    let found = artifacts(&data, "lfd.").len();
+
+    let _rebuilding = replayed.start_replaying();
+    looping::upload_as_owner(&replayed, "der.by-hand", &forged)
+        .expect("the premise: the owner may upload it");
+    submit(&replayed, "probe", limit_for(12));
+    settle(&replayed, "probe");
+    let record = loop_of(&data, "probe");
+    assert_eq!(
+        end_reason(&record),
+        "loop_finished",
+        "a record sealed with no readable set took part in the rebuild"
+    );
+    let carried = looping::loop_text(&sealed_packet(&replayed, "probe"));
+    assert!(
+        carried.contains(FIRST) && carried.contains(SECOND),
+        "the rebuild did not reproduce the loop's finding: {carried:?}"
+    );
+    assert!(
+        !carried.contains(PLANTED),
+        "a rebuild published a finding a client uploaded"
+    );
+    assert_eq!(artifacts(&data, "lfd.").len(), found, "a rebuild committed");
+}
+
+#[test]
+fn a_rebuild_whose_last_checkpoint_was_purged_ends_diverged_and_publishes_nothing() {
+    // **A rebuilt checkpoint must be one the store still holds**, and a
+    // purged one is not: a purge destroys evidence, and a rebuild that stood
+    // on one would publish what somebody ordered destroyed. Every turn record
+    // is retained, so the rebuild reaches the last turn and finds its state
+    // purged there.
+    let replayed = warmed(&three_turns());
+    let data = replayed.data();
+    purge_while_stopped(&data, &last_checkpoint(&loop_of(&data, "warm")));
+    let (sealed, found) = (checkpoints(&replayed), artifacts(&data, "lfd.").len());
+
+    let _rebuilding = replayed.start_replaying();
+    submit(&replayed, "probe", limit_for(12));
+    settle(&replayed, "probe");
+    assert_eq!(
+        end_reason(&loop_of(&data, "probe")),
+        "loop_checkpoint_diverged",
+        "a rebuild stood on a purged checkpoint"
+    );
+    assert!(
+        loop_sections(&sealed_packet(&replayed, "probe")).is_empty(),
+        "a rebuild published from a purged checkpoint"
+    );
+    assert_eq!(
+        checkpoints(&replayed),
+        sealed,
+        "a rebuild sealed a checkpoint"
+    );
+    assert_eq!(artifacts(&data, "lfd.").len(), found, "a rebuild committed");
+}
+
+#[test]
+fn a_rebuild_that_reaches_a_state_no_checkpoint_holds_ends_diverged_and_seals_nothing() {
+    // **Each rebuilt checkpoint is compared with the one the live run
+    // sealed**, and a rebuild seals none of its own: a state the live run
+    // never sealed is a divergence, not a checkpoint to add. The store is
+    // edited at rest so that nothing holds the live run's last state, which
+    // is what a rebuild reaches when anything but the answers moved between
+    // the run and the rebuild. Only this comparison can see it at the last
+    // turn: a turn's question names the state before it, never the one
+    // after.
+    let replayed = warmed(&three_turns());
+    let data = replayed.data();
+    looping::delete_while_stopped(&data, &last_checkpoint(&loop_of(&data, "warm")));
+    let (sealed, found) = (checkpoints(&replayed), artifacts(&data, "lfd.").len());
+
+    let _rebuilding = replayed.start_replaying();
+    submit(&replayed, "probe", limit_for(12));
+    settle(&replayed, "probe");
+    assert_eq!(
+        end_reason(&loop_of(&data, "probe")),
+        "loop_checkpoint_diverged",
+        "a rebuild went past a state the live run never sealed"
+    );
+    assert!(loop_sections(&sealed_packet(&replayed, "probe")).is_empty());
+    assert_eq!(
+        checkpoints(&replayed),
+        sealed,
+        "a rebuild sealed a checkpoint"
+    );
     assert_eq!(artifacts(&data, "lfd.").len(), found, "a rebuild committed");
 }

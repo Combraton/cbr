@@ -1060,6 +1060,109 @@ pub fn purge_while_stopped(data: &Path, id: &str) {
     std::fs::remove_file(object_path(data, &digest)).expect("removes the object");
 }
 
+/// **Rewrite the row of subject `kind`/`id` while the provider is
+/// stopped**: `edit` changes its value in place, and the revision stays,
+/// so the provider finds the edited value where it left the old one.
+pub fn edit_while_stopped(data: &Path, kind: &str, id: &str, edit: impl FnOnce(&mut Value)) {
+    let value: String = store(data)
+        .query_row(
+            "SELECT value FROM subjects WHERE kind = ?1 AND id = ?2",
+            rusqlite::params![kind, id],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|_| panic!("no {kind} {id}"));
+    let mut record = cbr_encoding::parse(value.as_bytes()).expect("a canonical record");
+    edit(&mut record);
+    let updated = store(data)
+        .execute(
+            "UPDATE subjects SET value = ?1 WHERE kind = ?2 AND id = ?3",
+            rusqlite::params![
+                String::from_utf8(cbr_encoding::to_canonical(&record)).expect("utf-8"),
+                kind,
+                id
+            ],
+        )
+        .expect("updates the row");
+    assert_eq!(updated, 1, "{kind} {id} was not updated");
+}
+
+/// **Delete artifact `id`'s row and its object while the provider is
+/// stopped**: a store that never sealed it, as far as anything reading the
+/// store can tell.
+pub fn delete_while_stopped(data: &Path, id: &str) {
+    let (_, record) = artifacts(data, id)
+        .into_iter()
+        .find(|(found, _)| found == id)
+        .unwrap_or_else(|| panic!("no artifact {id}"));
+    let deleted = store(data)
+        .execute(
+            "DELETE FROM subjects WHERE kind = 'evidence.artifact' AND id = ?1",
+            [id],
+        )
+        .expect("deletes the row");
+    assert_eq!(deleted, 1, "{id} was not deleted");
+    std::fs::remove_file(object_path(data, &digest_of(&record))).expect("removes the object");
+}
+
+/// Put `bytes` in the object store while the provider is stopped, where
+/// the provider looks for them by their digest, and return that digest.
+pub fn publish_while_stopped(data: &Path, bytes: &[u8]) -> String {
+    let digest = cbr_encoding::digest_bytes(bytes);
+    let path = object_path(data, &digest);
+    std::fs::create_dir_all(path.parent().expect("an object has a directory")).expect("creates");
+    std::fs::write(&path, bytes).expect("writes the object");
+    digest
+}
+
+/// The bytes an artifact's record names, read off the disk and parsed.
+pub fn sealed_on_disk(data: &Path, record: &Value) -> Value {
+    let bytes = std::fs::read(object_path(data, &digest_of(record))).expect("the object");
+    cbr_encoding::parse(&bytes).expect("canonical JSON")
+}
+
+/// The member at `path` of an object, to change in place; the last name is
+/// added when it is absent.
+pub fn member_at<'a>(value: &'a mut Value, path: &[&str]) -> &'a mut Value {
+    let mut current = value;
+    for name in path {
+        let Value::Object(members) = current else {
+            panic!("{name}: not in an object")
+        };
+        if !members.iter().any(|(member, _)| member == name) {
+            members.push(((*name).to_string(), Value::Null));
+        }
+        current = &mut members
+            .iter_mut()
+            .find(|(member, _)| member == name)
+            .expect("just added")
+            .1;
+    }
+    current
+}
+
+/// Remove member `name` of an object, if it has one.
+pub fn remove_member(value: &mut Value, name: &str) {
+    if let Value::Object(members) = value {
+        members.retain(|(member, _)| member != name);
+    }
+}
+
+/// **The checkpoint a loop seals before its first turn**, as `(id, the
+/// sealed checkpoint)`: the one whose working state has read nothing.
+pub fn first_checkpoint(data: &Path) -> (String, Value) {
+    artifacts(data, "ckp.")
+        .into_iter()
+        .map(|(id, record)| (id, sealed_on_disk(data, &record)))
+        .find(|(_, sealed)| {
+            sealed
+                .get("working")
+                .and_then(|working| working.get("inspected"))
+                .and_then(Value::as_array)
+                .is_some_and(<[Value]>::is_empty)
+        })
+        .expect("the checkpoint sealed with the plan")
+}
+
 /// The turn a loop's turn record answered, read off the disk.
 pub fn turn_of(data: &Path, id: &str) -> Option<usize> {
     let prefix = format!("loop/1:{ITEM}:turn:");
