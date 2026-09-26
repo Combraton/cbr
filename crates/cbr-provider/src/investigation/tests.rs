@@ -240,6 +240,27 @@ fn room() -> u64 {
 const PUBLISHED_TURN: u64 = 51_170;
 const PUBLISHED_LOOP: u64 = 307_020;
 const PUBLISHED_ROOM: u64 = 313_619;
+/// And READINESS §8's widest send of a turn, over every dialect and every
+/// repair, and its checkpoint at every bound, in bytes.
+const PUBLISHED_WIDEST_SEND: u64 = 27_985;
+const PUBLISHED_CHECKPOINT: usize = 49_945;
+
+#[test]
+fn the_published_send_and_checkpoint_figures_are_what_they_cost() {
+    let body = widest_turn();
+    let mut widest = 0;
+    for dialect in Dialect::ALL {
+        widest = widest.max(send_worst(&body, dialect));
+        for unusable in REPAIRABLE {
+            widest = widest.max(send_worst(&repaired(&body, unusable), dialect));
+        }
+    }
+    assert_eq!(
+        (widest, checkpoint_at_the_bound().bytes().len()),
+        (PUBLISHED_WIDEST_SEND, PUBLISHED_CHECKPOINT),
+        "READINESS §8's send and checkpoint figures are not what these cost"
+    );
+}
 
 #[test]
 fn a_turn_at_every_bound_fits_under_the_per_request_ceiling_however_it_is_repaired() {
@@ -589,9 +610,10 @@ fn a_turn_is_the_same_body_whatever_basis_its_job_has() {
     );
 }
 
-#[test]
-fn a_checkpoint_at_every_bound_fits_its_byte_bound() {
-    let checkpoint = Checkpoint {
+/// A checkpoint at every bound: the working state at every bound, and the
+/// accounting of a loop that took every turn and every repair.
+fn checkpoint_at_the_bound() -> Checkpoint {
+    Checkpoint {
         working: at_the_bound(),
         accounting: Accounting {
             calls: LOOP_MAX_CALLS,
@@ -602,7 +624,12 @@ fn a_checkpoint_at_every_bound_fits_its_byte_bound() {
                 .collect(),
             made_at: "2026-09-26T00:00:00Z".into(),
         },
-    };
+    }
+}
+
+#[test]
+fn a_checkpoint_at_every_bound_fits_its_byte_bound() {
+    let checkpoint = checkpoint_at_the_bound();
     let bytes = checkpoint.bytes();
     let sealed = cbr_encoding::parse(&bytes).expect("a checkpoint is canonical JSON");
     assert_eq!(text(&sealed, &["format"]), CHECKPOINT_FORMAT);
