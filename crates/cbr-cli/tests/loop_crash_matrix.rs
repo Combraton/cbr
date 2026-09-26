@@ -417,7 +417,7 @@ fn a_finding_whose_id_an_upload_took_first_ends_the_loop_in_a_typed_conflict_and
     // nothing: the other upload is never taken for the loop's finding.
     let fixture = looping::fixture(4);
     let script = looping::script(&[first_turn(), finishing_turn()]);
-    let loop_id = format!("loop.{REQUEST}.{}", looping::ITEM);
+    let loop_id = looping::loop_id(REQUEST, looping::ITEM);
     let digest = cbr_encoding::digest_bytes(loop_id.as_bytes());
     let finding = format!("lfd.{}", digest.trim_start_matches("sha256:"));
     const TAKEN: &[u8] = br#"{"taken":"first, by another upload"}"#;

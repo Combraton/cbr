@@ -624,6 +624,14 @@ pub fn loop_records(data: &Path) -> Vec<(String, Value)> {
         .collect()
 }
 
+/// **The id a loop over `item` of job `job` is kept under**, worked out as
+/// anyone can: `loop.` and the digest of the pair as canonical JSON.
+pub fn loop_id(job: &str, item: &str) -> String {
+    let pair = Value::Array(vec![Value::String(job.into()), Value::String(item.into())]);
+    let digest = cbr_encoding::digest_canonical(&pair);
+    format!("loop.{}", digest.trim_start_matches("sha256:"))
+}
+
 /// The loop a request started, which is the only one its store holds.
 pub fn the_loop(data: &Path) -> Value {
     let records = loop_records(data);
