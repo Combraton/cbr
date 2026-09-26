@@ -718,11 +718,27 @@ fn with_the_history_gone_a_finding_that_is_not_the_recorded_one_confirms_nothing
         let data = fixture.data();
         let applied = artifacts(&data, "lfd.");
         assert_eq!(applied.len(), 1, "the premise: the commit was applied");
+        // A second sealed record naming the same bytes keeps them on disk
+        // through the restart's collection, so that only the finding's own
+        // record can say it is not the one recorded.
+        let copied = looping::store(&data)
+            .execute(
+                "INSERT INTO subjects (kind, id, revision, value, applied_count) \
+                 SELECT kind, 'copy-of-the-finding', revision, value, applied_count \
+                 FROM subjects WHERE kind = 'evidence.artifact' AND id = ?1",
+                rusqlite::params![&applied[0].0],
+            )
+            .expect("copies the finding's record");
+        assert_eq!(copied, 1);
         looping::edit_while_stopped(&data, "evidence.artifact", &applied[0].0, edit);
 
         let _restarted = restarted_without_history(&fixture);
         let settled = settle(&fixture, REQUEST);
         assert_eq!(state(&settled), "ready", "{what}: {settled:?}");
+        assert!(
+            looping::object_exists(&data, &looping::digest_of(&applied[0].1)),
+            "{what}: the premise: the recorded bytes are still on disk"
+        );
         let record = the_loop(&data);
         assert_eq!(
             end_reason(&record),
