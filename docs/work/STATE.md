@@ -24,6 +24,10 @@ On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at 
   - **The packet door is a known limit, not changed here**: see *Recorded, not changed*.
   - **Thirteen surviving mutants** got a test each (`1ddd434`).
   - **Mutants, 21, all killed.** The verifier's 13 survivors, two adapted where the checks moved into `fits_the_job` and `Checkpoint::sealable`, and 8 of this round's: the dotted id, the step or the ending adopting any record, ownership by item alone, the section and citation prefixes, the basis shown, and the basis undigested. Each was applied in a private `git archive` copy of `1ddd434` and run against targeted binaries, not the whole workspace. The last survived until `17954fa`'s test.
+- **Verification round 2** (the checker's `ckp.` note and three survivors, `16b0915`, `49e3464`):
+  - **Loops shared checkpoints.** `Checkpoint::id` digested the working state alone, so a loop that reached another's state, another principal's included, stood on its `ckp.` and took its accounting. The id is now the digest of `[loop id, working digest]`, and the pointer names its loop; a live loop stands only on its own. A rebuild is another request's loop, so it compares each state with the live loops' checkpoints under their ids (`live_checkpoint`), and the replay gate compares states, not ids, across stores. Tests: three in `loop_ids.rs`, one in `investigation::tests`, red before the fix.
+  - **N2, N6, N7 survived**: the pin test held the item's repository first, and the at-rest fixture rewrote only the job. Both now kill them.
+  - **Mutants, 8 of 8 killed**: see *Gates*.
 - **J4, simulated**, through `cbr` (`journey_four.rs`): killed at `loop.commit.after_apply` and restarted, it leaves one `lfd.` artifact and one sealed event, with no model call after the restart. `cbr expand` returns each citation's chunk, and a narrow grant is refused the finding. The control is worded as decided (decision 9): M12 gives two findings, and M13 a typed conflict and no section.
 
 ### This session's readings, for the owner to overturn
@@ -61,6 +65,7 @@ On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at 
 
 ### Gates
 
+- **Whole workspace**, through `wslot`, at `49e3464` (verification round 2): **917 tests over 52 `test result` lines, 916 passed, 1 ignored, none failed**; `cbr-cli` 267, `cbr-provider` 583. A first run at that head was void: the private mutant copy had shared its target directory, and cargo's mtime check kept P5's `cbr-provider`, so `loop_resume` failed; rebuilt from the worktree, the run above is the count. **Round 2's mutants, 8 of 8 killed** in a private `git archive` copy of `49e3464`, on targeted binaries: N2, N6, N7, and P1 (the id without its loop), P2 (a live loop's pointer to another's), P3 (a rebuild's pointer naming itself), P4 (a rebuild looking under its own id), P5 (the id check ignoring its loop).
 - **Whole workspace**, once, through `wslot`, at `d495295` (verification round 1): **911 tests over 52 `test result` lines, 909 passed, 1 ignored (`stall.rs`), 1 failed under load**: the keychain fake tool's `TimedOut` in `keychain::tests::the_child_gets_nothing_on_standard_input`. Its binary passed alone, 495 of 495. `17954fa` added one unit test after the run, and that binary passed alone at it, 496 of 496. Per crate, at `d495295`: `cbr-cli` 263 over 29 lines, `cbr-provider` 581 over 8, `cbr-memory` 40 over 8, `cbr-encoding` 20 over 4 and `cbr-identity` 7 over 3. Before round 1, at `c87b180`: 890 over 51, 889 passed and 1 ignored. Before the merge of `919a6d9`, at `4d93ec6`: 853 over 51, with 10 keychain `TimedOut` load failures that passed re-run alone.
 - **The seven conformance suites** at `d495295`, as at `c87b180`, each checked with `check_results.py` and matching its expectation, with the `target` symlink only while they ran: stream 24 pass; core 130 pass and 5 unsupported; socket 11 and 2; evidence 16; knowledge 10; context 11; composition 3 pass and 11 unsupported.
 - fmt, `clippy -D warnings`, `build --locked`, `check_docs.py`, `verify_pin.py`, the path grep, `git diff --check origin/main...HEAD`, and `git merge-tree --write-tree origin/main HEAD` with no conflict.
@@ -72,7 +77,6 @@ On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at 
 - An internal error on one of CBR's own commands ends the loop `commit_unconfirmed` rather than retrying next tick. Nothing can inject that error in a test.
 - m4d's replay door trusts a selection or discovery record's stated question digest (pre-existing). Recomputing the digest in `retained` would close it.
 - `loop_plan_diverged` has no row that reaches it: an at-rest edit of the plan's digest is caught first by the checkpoint's id check.
-- Two loops that reach one working state share the first loop's checkpoint record.
 - `context.expand` of a loop's citation checks `may_read` only, as for every citation.
 - `apply_loop_commits` reads every loop record on every tick.
 - CBR's step 2 does not check an extension key against the pinned pattern (pre-existing).
