@@ -249,7 +249,7 @@ fn the_harness_refuses_every_run_it_should_before_anything_is_spent() {
     // An output directory inside this repository.
     let inside = root().join("target").join("j2-out");
     assert!(refused(&good, &["--dry-run"], &inside).contains("is inside"));
-    // `--live` without the owner's cap, and without the permit. Neither
+    // `--live` without a cap, and without the permit. Neither
     // passes `--permit-model-network`: the cap is refused first.
     assert!(refused(&good, &["--live"], &out).contains("--live needs --run-ceiling"));
     assert!(
@@ -660,7 +660,8 @@ fn the_harness_refuses_a_ceiling_above_the_hard_cap_and_admits_the_cap_itself() 
 #[test]
 fn the_harness_stops_before_a_run_its_ceiling_could_not_cover() {
     // **The stop is checked before a run, against its worst case**, and
-    // the worst case is the one `projection::tests` computes.
+    // the worst case is the bound `projection::tests` holds at or above
+    // what a projection can reserve.
     let directory = tempfile::tempdir().expect("temp dir");
     let out = directory.path().join("out");
     let input = directory.path().join("small.log");

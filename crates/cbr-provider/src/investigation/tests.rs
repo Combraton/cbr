@@ -310,20 +310,6 @@ fn the_call_limit_is_the_turn_limit_times_every_send_a_question_may_make() {
     assert_eq!(LOOP_MAX_CALLS, LOOP_MAX_TURNS * sends_per_question());
 }
 
-#[test]
-fn discoverys_published_flow_covers_a_count_before_every_attempt_and_the_wider_repair() {
-    // **Checked again here because the loop's room is what discovery
-    // leaves.** Its figure was computed as three sends of the same body per
-    // step; a step can make four, and its repair asks with more words or
-    // with twice the generation.
-    let worst = discovery_worst();
-    assert!(
-        worst <= crate::discovery::tests::PUBLISHED_FLOW,
-        "discovery's published flow is {}, and its two steps can cost {worst}",
-        crate::discovery::tests::PUBLISHED_FLOW
-    );
-}
-
 // ---- the plan -------------------------------------------------------------------------
 
 /// A file of lines of every length from 7 to 103 bytes.
