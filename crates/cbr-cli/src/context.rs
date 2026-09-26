@@ -23,6 +23,9 @@ use crate::Options;
 use crate::session::{Session, at, canonical, object, string, subject};
 
 const REQUEST: &str = "context.request";
+/// The extension a request starts a loop with. **Pending the owner's
+/// ruling** on how a loop starts (m5 READINESS §9, m5b).
+const LOOP_EXTENSION: &str = "cbr/loop";
 
 fn open(options: &Options) -> Result<Session, String> {
     Session::open(
@@ -131,8 +134,35 @@ pub fn submit(
     capacity: i64,
     deadline: &str,
     investigation: i64,
+    looped: Option<&str>,
 ) -> Result<(), String> {
     let (target, _) = crate::knowledge::repository_basis(repository, repository_id, commit, None)?;
+    // **`--loop <item>=<procedure>` asks CBR to investigate one item's
+    // file a turn at a time** (m5b), as the `cbr/loop` extension, listed in
+    // `requires` so that a provider which does not run loops refuses the
+    // request rather than preparing it without one. How a loop starts is
+    // pending the owner's ruling (m5 READINESS §9, m5b).
+    let extensions = match looped {
+        None => Vec::new(),
+        Some(specification) => {
+            let (item, procedure) = specification.split_once('=').ok_or_else(|| {
+                format!("--loop takes <item-id>=<procedure>, not {specification:?}")
+            })?;
+            if !wants
+                .iter()
+                .any(|want| want.split_once('=').map(|(id, _)| id) == Some(item))
+            {
+                return Err(format!("--loop names {item:?}, which no --want names"));
+            }
+            vec![(
+                LOOP_EXTENSION,
+                object(vec![
+                    ("procedure", string(procedure)),
+                    ("item", string(item)),
+                ]),
+            )]
+        }
+    };
     // A task can span repositories, and a basis names every one it is about
     // (CONTEXT section 3). `--also <id>=<path>` adds one, resolved the same
     // way and at its own `HEAD`: the provider is sent trees, never paths.
@@ -195,7 +225,7 @@ pub fn submit(
     }
 
     let mut session = open(options)?;
-    let outcome = session.command(
+    let outcome = session.command_requiring(
         "context.request.submit",
         &format!("{request}.submit"),
         subject(REQUEST, request),
@@ -233,6 +263,7 @@ pub fn submit(
                 ]),
             ),
         ]),
+        extensions,
     )?;
     print(&outcome);
     Ok(())

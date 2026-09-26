@@ -215,6 +215,32 @@ impl Session {
         authority_epoch: Option<i64>,
         payload: Value,
     ) -> Result<Value, String> {
+        self.command_requiring(
+            operation,
+            command_id,
+            subject,
+            revision,
+            authority_epoch,
+            payload,
+            Vec::new(),
+        )
+    }
+
+    /// The same, carrying `extensions` and **listing every one of them in
+    /// `requires`**, so a provider that does not understand one refuses the
+    /// command rather than ignoring it (CORE section 5.1). With none, the
+    /// envelope is exactly what [`Session::command`] sends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn command_requiring(
+        &mut self,
+        operation: &str,
+        command_id: &str,
+        subject: Value,
+        revision: i64,
+        authority_epoch: Option<i64>,
+        payload: Value,
+        extensions: Vec<(&str, Value)>,
+    ) -> Result<Value, String> {
         let id = self.next_id;
         let mut envelope = vec![
             ("operation", string(operation)),
@@ -229,8 +255,14 @@ impl Session {
                     ("revision", Value::Int(revision)),
                 ])]),
             ),
-            ("requires", Value::Array(vec![])),
+            (
+                "requires",
+                Value::Array(extensions.iter().map(|(key, _)| string(key)).collect()),
+            ),
         ];
+        if !extensions.is_empty() {
+            envelope.push(("extensions", object(extensions)));
+        }
         if let Some(grant) = &self.grant {
             envelope.push(("grant", string(grant)));
         }

@@ -22,6 +22,7 @@
 //!     --want <item>=source:<path>|claim:<claim>|evidence:<artifact>@<digest> …
 //!     [--obligation O] [--selector TEXT] [--task TEXT]
 //!     [--capacity BYTES] [--deadline INSTANT] [--investigation N]
+//!     [--loop <item>=investigate]
 //! cbr request <request>
 //! cbr cancel <request>
 //! cbr packet <request> [--revision N] [--excerpt SECTION]
@@ -40,6 +41,11 @@
 //! one line saying what it wrote, and without it the bytes are the whole of
 //! standard output. The knowledge verbs print the outcome or result as
 //! canonical JSON.
+//!
+//! `context --loop <item>=investigate` asks the provider to investigate that
+//! item's file a turn at a time, through the `cbr/loop` extension, which the
+//! command lists in `requires`: a provider that does not run loops refuses
+//! the request. How a loop starts is pending the owner's ruling.
 
 mod context;
 mod evidence;
@@ -64,7 +70,7 @@ const USAGE: &str = "usage: cbr ingest|fetch|propose|revise|decide|evaluate|insp
                      authority bind|basis|context|request|cancel|packet|expand …";
 
 /// Options that take a value; everything else starting `--` is refused.
-const VALUED: [&str; 29] = [
+const VALUED: [&str; 30] = [
     "--socket",
     "--authority",
     "--credential-file",
@@ -91,6 +97,7 @@ const VALUED: [&str; 29] = [
     "--capacity",
     "--deadline",
     "--investigation",
+    "--loop",
     "--excerpt",
     "--offset",
     "--length",
@@ -172,6 +179,7 @@ fn run() -> Result<(), String> {
                 .as_deref()
                 .map_or(Ok(0), str::parse)
                 .map_err(|_| "--investigation is a number")?,
+            value("--loop").as_deref(),
         ),
         ("cancel", [request]) => context::cancel(&options, request),
         ("request", [request]) => context::inspect(&options, request),

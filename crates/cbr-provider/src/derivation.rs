@@ -172,6 +172,15 @@ pub struct Question<'a> {
     pub task: &'a str,
     pub selector: &'a str,
     pub offered: &'a [Offered],
+    /// **What a loop's turn was shown of the loop so far**: the digest of
+    /// its checkpoint's working part, so that a turn shown a different
+    /// state is a different question. Serialized only when present, so no
+    /// question asked before loops moves its digest.
+    ///
+    /// **Stub, written tests first**: nothing reads it yet, and the digest
+    /// does not cover it.
+    #[allow(dead_code)]
+    pub context: Option<&'a str>,
 }
 
 impl Question<'_> {

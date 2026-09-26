@@ -31,6 +31,7 @@ fn question(offered: &[Offered]) -> Question<'_> {
         task: "how does the queue drain?",
         selector: "queue drain",
         offered,
+        context: None,
     }
 }
 
@@ -438,4 +439,45 @@ fn a_question_that_showed_a_claim_is_not_a_question_that_showed_a_span() {
         text: "the queue drains on shutdown".into(),
     }]);
     assert_ne!(question(&as_span).digest(), question(&as_claim).digest());
+}
+
+// ---- a loop's turn: what it was shown of the loop so far (m5b) -------------
+
+/// The digest `question` had before a question could carry a loop's
+/// context, computed at the commit that added the member and pinned here:
+/// **every record sealed before m5b is found by this digest**.
+const DIGEST_BEFORE_LOOPS: &str =
+    "sha256:e655592598091d1f03ba77adbb785944960e4c7af7f798719b46e82b5a619260";
+
+#[test]
+fn a_turns_context_moves_its_questions_digest_and_a_question_with_none_stays_where_it_was() {
+    // Turn k of a loop shows the checkpoint before it, so two turns shown
+    // different states are two questions, even over the same chunk: a
+    // rebuild must not answer one from the other's record. And a member
+    // added for loops must leave every other question where it was.
+    let offered = offered(&candidates());
+    let plain = question(&offered);
+    assert!(
+        plain.to_value().get("context").is_none(),
+        "a question with no context serializes one"
+    );
+    assert_eq!(plain.digest(), DIGEST_BEFORE_LOOPS);
+
+    let one = format!("sha256:{}", "a".repeat(64));
+    let other = format!("sha256:{}", "b".repeat(64));
+    let with_one = Question {
+        context: Some(&one),
+        ..question(&offered)
+    };
+    let with_other = Question {
+        context: Some(&other),
+        ..question(&offered)
+    };
+    assert_eq!(
+        with_one.to_value().get("context").and_then(Value::as_str),
+        Some(one.as_str()),
+        "the context is not in the question"
+    );
+    assert_ne!(with_one.digest(), plain.digest());
+    assert_ne!(with_one.digest(), with_other.digest());
 }

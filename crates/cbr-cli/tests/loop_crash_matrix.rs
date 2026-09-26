@@ -1,0 +1,386 @@
+//! **J4's crash matrix: a loop killed at each of its boundaries resumes from
+//! durable state, with no duplicate commit and no fabricated completion.**
+//!
+//! Every row pauses a provider at one barrier inside a loop, kills it there
+//! with `SIGKILL`, restarts it over the same data directory with a script of
+//! its own, and reads what the restarted provider leaves. The loop in every
+//! row is the same: chunk 1 gives a finding, chunk 2 gives a second and
+//! `done`, so an uninterrupted run takes two turns and commits one finding.
+//!
+//! | Barrier | After the restart |
+//! |---|---|
+//! | `loop.turn.after_answer` | the turn is asked again and both charges count; the first answer is in no record, finding or packet |
+//! | `loop.turn.after_checkpoint` | the next turn is asked, and the last one is not asked or charged again |
+//! | `loop.checkpoint.after_object_published` | the orphan object is collected and never served |
+//! | `loop.commit.before_apply` | the finding is sealed once, with no model call |
+//! | `loop.commit.after_apply` | the recorded commands are sent again and answered from what they stored: one finding, one `sealed` event |
+//!
+//! **The controls are mutants, not switches** (J4's control, worded as the
+//! owner's ruling (B) is pending): with the commit's durable identity removed
+//! — the commit rebuilt on resume rather than re-sent (M12) — the last row
+//! sees two findings or a conflict; with deduplication removed for CBR's own
+//! commands (M13) it sees a typed conflict and no section. **J4's second
+//! clause** is the last two rows: a restart whose next turn fails, and a
+//! cancellation, each report no finding the loop never derived (M14).
+//!
+//! **No model is called.** The transport is the `model.fake` control.
+
+mod looping;
+mod serving;
+
+use looping::{
+    AFTER_ANSWER, AFTER_APPLY, AFTER_CHECKPOINT, BEFORE_APPLY, CHECKPOINT_OBJECT, FIRST, SECOND,
+    answer, artifacts, bodies, bodies_showing, charges, committed, end_reason, everything_sealed,
+    finishing_turn, first_turn, limit_for, loop_sections, loop_text, sealed_events, sealed_packet,
+    settle, start, start_with, state, submit, the_loop, turn_records, wait_for,
+};
+use serving::Fixture;
+
+const REQUEST: &str = "crash";
+
+/// A loop that pauses at `barrier`, killed there. `turns` is what it would
+/// have answered.
+fn killed_at(barrier: &str, turns: &[String]) -> Fixture {
+    let fixture = looping::fixture(4);
+    let provider = start_with(&fixture, &looping::script(turns), &[barrier], 5000);
+    submit(&fixture, REQUEST, limit_for(12));
+    wait_for(&fixture, REQUEST, barrier);
+    // Dropping it is the `SIGKILL`: the guard kills and reaps.
+    provider.stop();
+    fixture
+}
+
+/// The completions the ledger charged for this request.
+fn completions_charged(fixture: &Fixture) -> usize {
+    charges(&fixture.data())
+        .iter()
+        .filter(|(request, kind, _)| {
+            request == REQUEST && matches!(kind.as_str(), "usage" | "reservation")
+        })
+        .count()
+}
+
+/// What a finished loop leaves: one finding, sealed once, and both findings
+/// in the packet as `inferred` sections.
+fn assert_finished_once(fixture: &Fixture) {
+    let data = fixture.data();
+    let found = artifacts(&data, "lfd.");
+    assert_eq!(found.len(), 1, "one finding artifact: {found:?}");
+    assert_eq!(
+        found[0]
+            .1
+            .get("state")
+            .and_then(cbr_encoding::Value::as_str),
+        Some("sealed")
+    );
+    assert_eq!(sealed_events(&data, "lfd."), 1, "one `sealed` event for it");
+    let record = the_loop(&data);
+    assert!(
+        committed(&record),
+        "the loop does not say it committed: {record:?}"
+    );
+    let carried = loop_text(&sealed_packet(fixture, REQUEST));
+    assert!(
+        carried.contains(FIRST) && carried.contains(SECOND),
+        "the packet does not carry the loop's findings: {carried:?}"
+    );
+}
+
+#[test]
+fn a_kill_after_a_turns_answer_asks_that_turn_again_counts_both_charges_and_keeps_the_first_answer_nowhere()
+ {
+    const LOST: &str = "LOST-ANSWER no record may hold this";
+    let fixture = killed_at(
+        AFTER_ANSWER,
+        &[answer(&[(LOST, &["r1"])], false), finishing_turn()],
+    );
+    let data = fixture.data();
+    assert_eq!(
+        bodies_showing(&data, 1).len(),
+        1,
+        "the premise: turn 1 was asked before the kill"
+    );
+    let sent = bodies(&data).len();
+
+    let _restarted = start(&fixture, &[first_turn(), finishing_turn()]);
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+
+    let asked = bodies_showing(&data, 1);
+    assert_eq!(asked.len(), 2, "turn 1 was not asked again");
+    assert_eq!(
+        asked[0], asked[1],
+        "turn 1 was asked a different question the second time"
+    );
+    assert_eq!(bodies(&data).len(), sent + 2, "turn 1 again, then turn 2");
+    assert_eq!(
+        completions_charged(&fixture),
+        bodies(&data).len(),
+        "every send is charged, the one whose answer was lost too"
+    );
+    assert_eq!(
+        turn_records(&fixture)
+            .iter()
+            .filter(|(turn, _, _)| *turn == 1)
+            .count(),
+        1,
+        "one record for turn 1"
+    );
+    for (id, text) in everything_sealed(&fixture) {
+        assert!(!text.contains(LOST), "{id} holds the answer the kill lost");
+    }
+    let packet = serving::packet(&fixture, REQUEST);
+    assert!(
+        !format!("{packet:?}{:?}", serving::sealed(&packet)).contains(LOST),
+        "the packet holds the answer the kill lost"
+    );
+    assert_finished_once(&fixture);
+}
+
+#[test]
+fn a_kill_after_a_turns_checkpoint_resumes_at_the_next_turn_with_no_second_charge() {
+    let fixture = killed_at(AFTER_CHECKPOINT, &[first_turn(), finishing_turn()]);
+    let data = fixture.data();
+    assert_eq!(
+        bodies_showing(&data, 1).len(),
+        1,
+        "the premise: turn 1 was asked"
+    );
+    assert!(
+        bodies_showing(&data, 2).is_empty(),
+        "the premise: turn 2 was not"
+    );
+    let sent = bodies(&data).len();
+    let charged = completions_charged(&fixture);
+
+    let _restarted = start(&fixture, &[finishing_turn()]);
+    settle(&fixture, REQUEST);
+
+    assert_eq!(bodies_showing(&data, 1).len(), 1, "turn 1 was asked again");
+    assert_eq!(
+        bodies_showing(&data, 2).len(),
+        1,
+        "turn 2 was not asked once"
+    );
+    assert_eq!(bodies(&data).len(), sent + 1);
+    assert_eq!(
+        completions_charged(&fixture),
+        charged + 1,
+        "a second charge"
+    );
+    let turns: Vec<usize> = turn_records(&fixture)
+        .iter()
+        .map(|(turn, _, _)| *turn)
+        .collect();
+    assert_eq!(turns, [1, 2], "one record a turn");
+    assert!(
+        bodies_showing(&data, 2)[0].contains(FIRST),
+        "turn 2 was not shown what turn 1 found: the resume did not read the checkpoint"
+    );
+    assert_finished_once(&fixture);
+}
+
+#[test]
+fn a_kill_after_a_checkpoints_object_is_published_collects_the_orphan_and_never_serves_it() {
+    const ORPHANED: &str = "ORPHANED-FINDING no checkpoint may be served holding this";
+    let fixture = killed_at(
+        CHECKPOINT_OBJECT,
+        &[answer(&[(ORPHANED, &["r1"])], false), finishing_turn()],
+    );
+    let data = fixture.data();
+    let orphans: Vec<String> = looping::orphans(&data)
+        .into_iter()
+        .filter(|digest| {
+            let hex = digest.trim_start_matches("sha256:");
+            std::fs::read(
+                data.join("objects")
+                    .join("sha256")
+                    .join(&hex[0..2])
+                    .join(&hex[2..4])
+                    .join(&hex[4..]),
+            )
+            .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("cbr-loop-checkpoint/1"))
+        })
+        .collect();
+    assert!(
+        !orphans.is_empty(),
+        "the premise: a checkpoint's object is on disk and no row names it"
+    );
+
+    let _restarted = start(&fixture, &[first_turn(), finishing_turn()]);
+    for orphan in &orphans {
+        assert!(
+            !looping::object_exists(&data, orphan),
+            "the orphan {orphan} survived the restart"
+        );
+    }
+    settle(&fixture, REQUEST);
+    for (id, text) in everything_sealed(&fixture) {
+        assert!(
+            !text.contains(ORPHANED),
+            "{id} serves what only the orphan held"
+        );
+    }
+    assert_finished_once(&fixture);
+}
+
+#[test]
+fn a_kill_before_the_commit_is_applied_seals_the_finding_once_with_no_model_call_after_the_restart()
+{
+    let fixture = killed_at(BEFORE_APPLY, &[first_turn(), finishing_turn()]);
+    let data = fixture.data();
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "the premise: nothing of the commit was applied"
+    );
+    let sent = bodies(&data).len();
+
+    // Any call after the restart fails, and would be seen.
+    let _restarted = start(&fixture, &["failed".to_string()]);
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    assert_eq!(
+        bodies(&data).len(),
+        sent,
+        "a model was called after the restart"
+    );
+    assert_finished_once(&fixture);
+}
+
+#[test]
+fn a_kill_after_the_commit_is_applied_sends_its_recorded_commands_again_and_seals_exactly_one_finding()
+ {
+    // **The row J4's control is about.** The commands were recorded before
+    // anything was sent, and all of them applied before the kill. After the
+    // restart the loop sends the same commands again, never rebuilt, and
+    // step 5 answers each from what it stored.
+    let fixture = killed_at(AFTER_APPLY, &[first_turn(), finishing_turn()]);
+    let data = fixture.data();
+    let applied = artifacts(&data, "lfd.");
+    assert_eq!(applied.len(), 1, "the premise: the commit was applied");
+    let recorded = looping::recorded_commands(&the_loop(&data));
+    assert!(
+        recorded.len() >= 2,
+        "the premise: the loop recorded its commands before sending them: {recorded:?}"
+    );
+    let sent = bodies(&data).len();
+
+    let _restarted = start(&fixture, &["failed".to_string()]);
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    assert_eq!(
+        bodies(&data).len(),
+        sent,
+        "a model was called after the restart"
+    );
+
+    let rows = looping::command_rows(&data, &recorded);
+    assert_eq!(
+        rows.len(),
+        recorded.len(),
+        "each recorded command has one stored result, and only one: {rows:?}"
+    );
+    assert_eq!(
+        artifacts(&data, "lfd."),
+        applied,
+        "the finding is the one applied before the kill"
+    );
+    let reason = end_reason(&the_loop(&data));
+    assert!(
+        reason != "commit_conflict" && reason != "commit_unconfirmed",
+        "the commit was refused on the way back: {reason}"
+    );
+    assert_finished_once(&fixture);
+}
+
+#[test]
+fn a_restart_whose_next_turn_fails_reports_no_finding_the_loop_never_derived() {
+    // **J4's second clause.** The checkpoint is intact and holds a
+    // supported finding; the loop was not done, and the turn after the
+    // restart fails. Nothing may report the checkpoint's finding as the
+    // loop's.
+    let fixture = killed_at(AFTER_CHECKPOINT, &[first_turn(), finishing_turn()]);
+    assert!(
+        everything_sealed(&fixture)
+            .iter()
+            .any(|(id, text)| id.starts_with("ckp.") && text.contains(FIRST)),
+        "the premise: a sealed checkpoint holds the finding"
+    );
+
+    let _restarted = start(&fixture, &["failed".to_string()]);
+    let settled = settle(&fixture, REQUEST);
+    let data = fixture.data();
+    let record = the_loop(&data);
+    assert!(
+        !committed(&record),
+        "a loop whose turn failed committed: {record:?}"
+    );
+    assert!(
+        !end_reason(&record).is_empty(),
+        "the loop has not ended: {record:?}"
+    );
+    assert!(artifacts(&data, "lfd.").is_empty(), "a finding was sealed");
+    assert_eq!(sealed_events(&data, "lfd."), 0);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    assert!(
+        loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
+        "the packet reports a finding the loop never finished deriving"
+    );
+}
+
+#[test]
+fn cancelling_mid_loop_leaves_a_checkpoint_asks_nothing_more_and_commits_nothing() {
+    let limit = looping::bound("LOOP_MAX_TURNS");
+    let fixture = looping::fixture(limit + 2);
+    let turns: Vec<String> = (1..=limit + 2)
+        .map(|k| {
+            answer(
+                &[(&format!("entry {k} is kept in arrival order"), &["r1"])],
+                false,
+            )
+        })
+        .collect();
+    let _provider = start(&fixture, &looping::script(&turns));
+    submit(&fixture, REQUEST, limit_for(limit + 5));
+    let data = fixture.data();
+    let started = std::time::Instant::now();
+    while looping::turn_bodies(&data).len() < 2 {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "the loop never reached its second turn"
+        );
+        looping::inspect(&fixture, None, REQUEST);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let cancelled = fixture.cbr(&["cancel", REQUEST]);
+    assert!(
+        cancelled.status.success(),
+        "cancel: {}",
+        String::from_utf8_lossy(&cancelled.stderr)
+    );
+    let asked = looping::turn_bodies(&data).len();
+    for _ in 0..30 {
+        looping::inspect(&fixture, None, REQUEST);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    assert_eq!(
+        state(&looping::inspect(&fixture, None, REQUEST)),
+        "cancelled"
+    );
+    assert!(
+        looping::turn_bodies(&data).len() <= asked + 1,
+        "the loop went on asking after it was cancelled"
+    );
+    assert!(
+        !artifacts(&data, "ckp.").is_empty(),
+        "a cancelled loop left no checkpoint"
+    );
+    let record = the_loop(&data);
+    assert_eq!(end_reason(&record), "cancelled");
+    assert!(!committed(&record), "a cancelled loop committed");
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "a cancelled loop sealed a finding"
+    );
+}

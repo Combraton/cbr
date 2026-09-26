@@ -23,6 +23,7 @@ mod evidence;
 mod frames;
 mod grants;
 mod ids;
+mod investigation;
 mod jsonrpc;
 mod keychain;
 mod knowledge;

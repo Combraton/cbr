@@ -1555,6 +1555,7 @@ impl Provider {
                 task: assist.task,
                 selector,
                 offered: &offered,
+                context: None,
             }
             .digest();
             return Ok(Asked::Answered(match self.retained(&wanted, assist)? {
@@ -1618,6 +1619,7 @@ impl Provider {
                         task: &task,
                         selector: &selector,
                         offered: &offered,
+                        context: None,
                     },
                     answer,
                     spend: crate::derivation::Spend { cost, latency_ms },
@@ -2759,6 +2761,7 @@ impl Provider {
                 task: assist.task,
                 selector: query,
                 offered: &offered,
+                context: None,
             }
             .digest();
             return Ok(match self.retained(&wanted, assist)? {
@@ -2824,6 +2827,7 @@ impl Provider {
                         task: &task,
                         selector: &selector,
                         offered: &offered,
+                        context: None,
                     },
                     answer,
                     spend: crate::derivation::Spend { cost, latency_ms },
