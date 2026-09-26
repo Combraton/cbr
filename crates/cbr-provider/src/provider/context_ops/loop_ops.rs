@@ -1200,10 +1200,7 @@ impl Provider {
                     object(vec![
                         (
                             "citation_id",
-                            string(&crate::ids::bounded(
-                                "c-",
-                                &format!("{item}.f{}.{id}", n + 1),
-                            )),
+                            string(&crate::ids::loop_citation(&item, n + 1, id)),
                         ),
                         (
                             "evidence",
@@ -1233,7 +1230,7 @@ impl Provider {
             let section = object(vec![
                 (
                     "section_id",
-                    string(&crate::ids::bounded("s-", &format!("{item}.f{}", n + 1))),
+                    string(&crate::ids::loop_finding(&item, n + 1)),
                 ),
                 ("item_id", string(&item)),
                 ("label", string("inferred")),

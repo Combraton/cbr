@@ -225,6 +225,16 @@ fn every_id_is_an_identifier_and_no_two_inputs_share_one() {
                 packet_artifact(&item, number as i64),
                 format!("packet {item:?} {number}"),
             ),
+            (
+                "lf-",
+                loop_finding(&item, number),
+                format!("loop finding {item:?} {number}"),
+            ),
+            (
+                "lc-",
+                loop_citation(&item, number, &format!("r{number}")),
+                format!("loop citation {item:?} {number} r{number}"),
+            ),
         ];
         for (prefix, id, input) in &ids {
             assert!(is_identifier(id), "{input} gave {id:?}");
@@ -416,6 +426,30 @@ fn the_recorded_collision_between_an_omission_and_an_item_named_like_one() {
     // J2's frozen rubric names omissions `s-<item>.o<n>`, so changing the
     // shape is its own change, with the rubric's.
     assert_eq!(omission("x", 1), item_section("x.o1"));
+}
+
+#[test]
+fn a_loops_finding_is_no_items_section_and_its_citation_no_items_citation() {
+    // The collision the omission above still has, closed for a loop's
+    // findings (m5b): an item named like a loop's finding is its own id.
+    for item in ["x", "x.f1", "s-x", "lf-x"] {
+        for number in 1..=4 {
+            let finding = loop_finding(item, number);
+            assert!(is_identifier(&finding), "{finding}");
+            for other in [
+                format!("{item}.f{number}"),
+                format!("lf-{item}.f{number}"),
+                finding.clone(),
+            ] {
+                assert_ne!(finding, item_section(&other), "{other}");
+                assert_ne!(finding, omission(&other, number), "{other}");
+                assert_ne!(finding, discovered_section(&other), "{other}");
+                let citation = loop_citation(item, number, "r1");
+                assert_ne!(citation, item_citation(&other), "{other}");
+                assert_ne!(citation, discovered_citation(&other), "{other}");
+            }
+        }
+    }
 }
 
 #[test]

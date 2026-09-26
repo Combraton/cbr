@@ -234,6 +234,24 @@ pub fn omission(item: &str, number: usize) -> String {
     bounded("s-", &format!("{item}.o{number}"))
 }
 
+/// The section id of a loop's `n`th finding over `item` (m5b).
+///
+/// **Its prefix is no other section's**: an item's own section is `s-…`,
+/// an omission `s-…` and a discovered one `d-…`, so no item id, whatever
+/// it holds, spells a loop's finding. Under `s-` it did: the loop over `x`
+/// named its first finding `s-x.f1`, the section id of an item named
+/// `x.f1`, and the guard refused the packet as an id named twice.
+pub fn loop_finding(item: &str, number: usize) -> String {
+    bounded("lf-", &format!("{item}.f{number}"))
+}
+
+/// The citation id of a loop's `n`th finding over `item` of the chunk the
+/// turn offered as `chunk`: `lc-…`, a prefix no other citation has, for the
+/// reason [`loop_finding`] gives.
+pub fn loop_citation(item: &str, number: usize, chunk: &str) -> String {
+    bounded("lc-", &format!("{item}.f{number}.{chunk}"))
+}
+
 /// The artifact a packet revision is sealed as: the convention
 /// `packet.<request>.<revision>` while it fits, which a grant's
 /// `id_prefix` of `packet.` names, and a shortened id under the same
