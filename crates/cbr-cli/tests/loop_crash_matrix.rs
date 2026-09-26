@@ -300,16 +300,20 @@ fn a_restart_whose_next_turn_fails_reports_no_finding_the_loop_never_derived() {
     // restart fails. Nothing may report the checkpoint's finding as the
     // loop's.
     let fixture = killed_at(AFTER_CHECKPOINT, &[first_turn(), finishing_turn()]);
+    // Read off the disk: the provider is stopped, so nothing can be fetched.
+    let data = fixture.data();
     assert!(
-        everything_sealed(&fixture)
-            .iter()
-            .any(|(id, text)| id.starts_with("ckp.") && text.contains(FIRST)),
+        artifacts(&data, "ckp.").iter().any(|(_, record)| {
+            let bytes = std::fs::read(looping::object_path(&data, &looping::digest_of(record)))
+                .unwrap_or_default();
+            record.get("state").and_then(cbr_encoding::Value::as_str) == Some("sealed")
+                && String::from_utf8_lossy(&bytes).contains(FIRST)
+        }),
         "the premise: a sealed checkpoint holds the finding"
     );
 
     let _restarted = start(&fixture, &["failed".to_string()]);
     let settled = settle(&fixture, REQUEST);
-    let data = fixture.data();
     let record = the_loop(&data);
     assert!(
         !committed(&record),
