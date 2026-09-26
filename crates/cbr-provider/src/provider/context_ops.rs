@@ -3799,6 +3799,13 @@ impl Provider {
     /// requests' changes come first and the job's ending last, the order
     /// `finish` already gives them. An ended job never leaves a subscriber
     /// `preparing`: the next tick skips it.
+    ///
+    /// **Nor a loop running** (m5b): the job's loop, if its stored record
+    /// has not ended, ends `packet_invalid` in the same batch, before the
+    /// job's ending, as a cancelled job's loop ends `cancelled`. The
+    /// refused tick may have ended it itself — its deadline does, before
+    /// the deadline's own packet — and that ending was dropped with the
+    /// tick's batch.
     fn end_refused_job(&mut self, job_id: &str) -> Result<bool, ProtocolError> {
         let Some((_, mut job)) = self.context_record(JOB, job_id)? else {
             return Ok(false);
@@ -3837,6 +3844,9 @@ impl Provider {
                     ("reason", string(context::PACKET_INVALID)),
                 ]),
             );
+        }
+        if let Some((loop_key, looped)) = self.loop_ended_with(&job, context::PACKET_INVALID)? {
+            self.tick_save(&mut tick, &loop_key, &looped)?;
         }
         set(&mut job, "state", string("ended"));
         set(&mut job, "reason", string(context::PACKET_INVALID));

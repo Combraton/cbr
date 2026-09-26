@@ -13,6 +13,23 @@
 //! leaves either the whole turn or none of it. A turn still running holds
 //! the step without an error, so the tick's deadline check still runs.
 //!
+//! # A tick the publication guard refuses
+//!
+//! The turn's batch is the tick's, which commits only once every packet the
+//! tick publishes has passed the guard ([`Provider::seal_packets`]), so a
+//! refused tick commits nothing of the loop either. A tick that asks or
+//! answers a turn publishes nothing: the step holds the job, and the
+//! deadline, the one publication past it, is checked by the turn first.
+//! What of the loop can share a tick with a packet is its start, an ending
+//! decided before anything is asked, and a finished loop's sections. A
+//! refused tick drops them with its batch, and leaves the object of a
+//! checkpoint it sealed to the start-time collection pass, as it does a
+//! derivation's. The finding is sealed before any job advances
+//! ([`Provider::apply_loop_commits`]), in commits of its own, so a refusal
+//! later in the tick never reaches it. The job then ends from what is
+//! stored ([`Provider::end_refused_job`]), and its loop with it
+//! ([`Provider::loop_ended_with`]).
+//!
 //! # The loop record
 //!
 //! A store-internal subject of kind [`crate::investigation::RECORD_KIND`],
@@ -1216,10 +1233,30 @@ impl Provider {
     }
 
     /// **A cancelled request's loop ends `cancelled`** when no other request
-    /// subscribes to its job: its checkpoints stay, nothing more is asked,
-    /// and nothing is committed. The change, if there is one, for the
-    /// cancel's own commit.
+    /// subscribes to its job ([`Self::loop_ended_with`]). The change, if
+    /// there is one, for the cancel's own commit.
     pub(super) fn loop_cancelled(&self, job: &Value) -> Result<Option<Change>, ProtocolError> {
+        Ok(self
+            .loop_ended_with(job, inv::CANCELLED)?
+            .map(|(key, record)| Change {
+                key,
+                value: context::canonical(&record),
+                event: None,
+            }))
+    }
+
+    /// **A job's loop, ended with its job, for the job's `reason`**, as
+    /// stored: its checkpoints stay, nothing more is asked, and nothing is
+    /// committed, a commit it recorded and has not sent included. Nothing
+    /// advances a loop whose job has ended, so one left running would be
+    /// running for ever. `None` when the job runs no loop, or its loop has
+    /// no record or has ended already. The key and the ended record, for
+    /// the caller's own commit.
+    pub(super) fn loop_ended_with(
+        &self,
+        job: &Value,
+        reason: &str,
+    ) -> Result<Option<(SubjectKey, Value)>, ProtocolError> {
         let id = text(job, &["loop", "id"]);
         if id.is_empty() {
             return Ok(None);
@@ -1231,11 +1268,7 @@ impl Provider {
         if text(&record, &["state"]) == "ended" {
             return Ok(None);
         }
-        end(&mut record, inv::CANCELLED);
-        Ok(Some(Change {
-            key: record_key(id),
-            value: context::canonical(&record),
-            event: None,
-        }))
+        end(&mut record, reason);
+        Ok(Some((record_key(id), record)))
     }
 }
