@@ -795,6 +795,19 @@ impl Checkpoint {
         ]))
     }
 
+    /// **The bytes it may be sealed as**, or `model_answer_over_bound` for
+    /// a checkpoint over [`CHECKPOINT_BYTES`], which is not sealed: the
+    /// loop ends with that reason. No checkpoint at every bound reaches it
+    /// (`tests.rs` measures one at the protocol's widest basis); the check
+    /// is what holds the bound if a bound it rests on moves.
+    pub fn sealable(&self) -> Result<Vec<u8>, &'static str> {
+        let bytes = self.bytes();
+        if bytes.len() > CHECKPOINT_BYTES {
+            return Err(crate::discovery::OVER_BOUND);
+        }
+        Ok(bytes)
+    }
+
     /// A checkpoint read back from its sealed bytes, or `None` for bytes of
     /// another format or shape.
     pub fn from_bytes(bytes: &[u8]) -> Option<Checkpoint> {
@@ -852,6 +865,16 @@ pub fn progressed(before: &Working, after: &Working) -> bool {
 }
 
 // ---- what a loop may spend -------------------------------------------------------
+
+/// **Whether a turn may be asked of a job that has spent `spent`**: the
+/// turn's worst case — its first send and its widest repair, as every
+/// serving question is priced (`model::question_worst`) — within the
+/// per-job ceiling. Asked before each turn, so that the loop stops and says
+/// why ([`JOB_OVER_CEILING`]) rather than have the ledger refuse a turn.
+pub fn fits_the_job(spent: u64, body: &Request, dialect: crate::wire::Dialect) -> bool {
+    spent.saturating_add(crate::model::question_worst(body, dialect))
+        <= crate::budget::PER_JOB_TOKENS
+}
 
 /// **The limits a loop runs under**, fixed when it starts: the turn limit,
 /// and the units of the request's investigation limit left once the

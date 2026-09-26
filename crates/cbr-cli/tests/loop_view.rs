@@ -83,6 +83,22 @@ fn sealed_by_the_loop(fixture: &Fixture) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Every chunk the loop's turns read, as `(id, digest)`, with at least one.
+/// **Sealed under the view of the repository they came from**, and not the
+/// job's claims: a reader who may read that repository may read them, and
+/// one who may not is refused them at every door.
+fn chunks_the_loop_read(fixture: &Fixture) -> Vec<(String, String)> {
+    let chunks: Vec<(String, String)> = artifacts(&fixture.data(), "lch.")
+        .into_iter()
+        .map(|(id, record)| (id, digest_of(&record)))
+        .collect();
+    assert!(
+        !chunks.is_empty(),
+        "the premise: the loop sealed its chunks"
+    );
+    chunks
+}
+
 /// Whether `grant`'s reader is refused every one of `sealed` at `fetch` and
 /// at `inspect`, and shown none of them in a listing that says it filtered.
 fn assert_refused_at_every_door(fixture: &Fixture, grant: &str, sealed: &[(String, String)]) {
@@ -128,7 +144,8 @@ fn assert_refused_at_every_door(fixture: &Fixture, grant: &str, sealed: &[(Strin
 #[test]
 fn a_reader_outside_the_view_is_refused_every_record_the_loop_sealed_at_every_door() {
     let (fixture, _running) = with_a_finished_loop();
-    let sealed = sealed_by_the_loop(&fixture);
+    let mut sealed = sealed_by_the_loop(&fixture);
+    sealed.extend(chunks_the_loop_read(&fixture));
     // `evidence.read` over every artifact, so step 6 lets the reader
     // through and the readable set is all that stands in the way. Their
     // grant covers `outside`, which the loop is not about.
@@ -149,7 +166,8 @@ fn a_reader_without_the_claim_the_job_could_read_is_refused_them_at_every_door()
 #[test]
 fn a_reader_the_readable_set_covers_reads_them_at_every_door() {
     let (fixture, _running) = with_a_finished_loop();
-    let sealed = sealed_by_the_loop(&fixture);
+    let mut sealed = sealed_by_the_loop(&fixture);
+    sealed.extend(chunks_the_loop_read(&fixture));
     grant_reading(&fixture, "g-wide", &["app", "outside"], Some(CLAIM));
     for (id, digest) in &sealed {
         let out = fixture.directory.path().join(format!("wide-{id}"));

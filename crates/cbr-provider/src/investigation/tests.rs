@@ -300,6 +300,33 @@ fn the_published_loop_figures_are_what_the_bodies_cost() {
 }
 
 #[test]
+fn a_turn_fits_its_job_only_with_room_for_its_first_send_and_its_widest_repair() {
+    // **The check before each turn prices the turn as a question**, not as
+    // the one send a count or a completion is: a job with room for one
+    // send and not for the repair after it is a job the ledger could
+    // refuse the repair of.
+    let body = widest_turn();
+    for dialect in Dialect::ALL {
+        let question = question_worst(&body, dialect);
+        let send = send_worst(&body, dialect);
+        assert!(send < question, "{dialect:?}: the premise, a repair costs");
+        assert!(
+            fits_the_job(PER_JOB_TOKENS - question, &body, dialect),
+            "{dialect:?}: a turn with exactly its room was refused"
+        );
+        assert!(
+            !fits_the_job(PER_JOB_TOKENS - question + 1, &body, dialect),
+            "{dialect:?}: a turn one token over its job's ceiling was asked"
+        );
+        assert!(
+            !fits_the_job(PER_JOB_TOKENS - send, &body, dialect),
+            "{dialect:?}: a turn was priced as one send"
+        );
+        assert!(!fits_the_job(u64::MAX, &body, dialect), "{dialect:?}");
+    }
+}
+
+#[test]
 fn the_call_limit_is_the_turn_limit_times_every_send_a_question_may_make() {
     // A question is `1 + REPAIRS` attempts, and each may be a count and a
     // completion, so a limit that counted a count once would be one a loop
@@ -588,6 +615,32 @@ fn a_checkpoint_at_every_bound_fits_its_byte_bound() {
         bytes.len() <= CHECKPOINT_BYTES,
         "a checkpoint at every bound is {} bytes, over {CHECKPOINT_BYTES}",
         bytes.len()
+    );
+}
+
+#[test]
+fn a_checkpoint_over_its_byte_bound_is_not_sealed() {
+    // **The check that holds the bound**, which no checkpoint at every bound
+    // reaches: a goal made as long as the bound allows, and one byte more.
+    let checkpoint = |goal: usize| Checkpoint {
+        working: Working {
+            goal: "g".repeat(goal),
+            ..small_working()
+        },
+        accounting: accounting("2026-09-26T00:00:00Z", 1),
+    };
+    let frame = checkpoint(0).bytes().len();
+    let fits = checkpoint(CHECKPOINT_BYTES - frame);
+    assert_eq!(fits.bytes().len(), CHECKPOINT_BYTES, "the premise");
+    assert_eq!(
+        fits.sealable(),
+        Ok(fits.bytes()),
+        "a checkpoint at its bound"
+    );
+    assert_eq!(
+        checkpoint(CHECKPOINT_BYTES - frame + 1).sealable(),
+        Err(crate::discovery::OVER_BOUND),
+        "a checkpoint one byte over its bound was sealable"
     );
 }
 
@@ -885,9 +938,10 @@ fn more_findings_hypotheses_or_questions_than_their_bounds_is_a_typed_outcome() 
 
 #[test]
 fn support_the_turn_did_not_offer_is_not_a_citation() {
-    // **A closed set, as every other answer CBR reads.** Chunk 9 has not
-    // been read, and a path is not an id at all.
-    for support in ["r9", "subject.txt", "../../etc/passwd", ""] {
+    // **A closed set, as every other answer CBR reads.** Chunk 3 is the
+    // next one, and chunk 9 further on, neither read; a path is not an id
+    // at all.
+    for support in ["r3", "r9", "subject.txt", "../../etc/passwd", ""] {
         let value = answer_value(
             &[("a finding".to_string(), vec![support.to_string()])],
             &[],

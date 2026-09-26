@@ -499,10 +499,10 @@ impl Provider {
         if at(record, &["rebuilt"]) == &Value::Bool(true) {
             return Ok(Err(inv::CHECKPOINT_DIVERGED));
         }
-        let bytes = checkpoint.bytes();
-        if bytes.len() > inv::CHECKPOINT_BYTES {
-            return Ok(Err(crate::discovery::OVER_BOUND));
-        }
+        let bytes = match checkpoint.sealable() {
+            Ok(bytes) => bytes,
+            Err(reason) => return Ok(Err(reason)),
+        };
         let digest = cbr_encoding::digest_bytes(&bytes);
         let payload = self.loop_descriptor(
             record,
@@ -795,8 +795,7 @@ impl Provider {
                     .spend(&tick.now, &job_id)
                     .map_err(|_| ProtocolError::new_internal_error())?
                     .job;
-                let worst = crate::model::question_worst(&body, serving.dialect);
-                if job_spend.saturating_add(worst) > crate::budget::PER_JOB_TOKENS {
+                if !inv::fits_the_job(job_spend, &body, serving.dialect) {
                     return Ok(finish(self, record, tick, inv::JOB_OVER_CEILING)?);
                 }
             }

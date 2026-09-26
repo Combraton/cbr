@@ -202,6 +202,16 @@ fn a_model_charging_200_thousand_a_call_is_stopped_before_its_job_ceiling_refuse
             .any(|(_, kind, _)| kind == "refusal" || kind == "job_over_ceiling"),
         "the ledger refused a turn the loop should not have asked: {charges:?}"
     );
+    // **A turn asked is a turn recorded.** The check is made before a turn
+    // is asked, never again while it is in flight: the turn's own charge
+    // then counts against the job, and checking again would throw away an
+    // answer the job has paid for. Here the last turn asked takes the job
+    // to its ceiling.
+    assert_eq!(
+        turn_bodies(&fixture.data()).len(),
+        turns,
+        "a turn the job paid for was asked and not recorded"
+    );
     assert_nothing_committed(&fixture, "costly");
 }
 
@@ -226,6 +236,227 @@ fn done_without_a_supported_finding_does_not_finish_the_loop() {
     assert_eq!(turns_taken(&fixture), 3, "done alone ended the loop");
     assert_eq!(end_reason(&the_loop(&fixture.data())), "loop_plan_complete");
     assert_nothing_committed(&fixture, "empty-done");
+}
+
+#[test]
+fn done_beside_only_findings_without_support_does_not_finish_the_loop() {
+    // A finding offered with no support is not a supported finding, so
+    // `done` beside only such findings finishes nothing either. Each turn's
+    // finding is new, so no stall ends the loop first.
+    let fixture = fixture(3);
+    let _provider = start(
+        &fixture,
+        &looping::script(
+            &(1..=3)
+                .map(|k| {
+                    answer(
+                        &[(&format!("UNSUPPORTED-{k} entries keep their order"), &[])],
+                        true,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
+    );
+    submit(&fixture, "unsupported-done", limit_for(10));
+    settle(&fixture, "unsupported-done");
+
+    assert_eq!(
+        turns_taken(&fixture),
+        3,
+        "done beside no support ended the loop"
+    );
+    assert_eq!(end_reason(&the_loop(&fixture.data())), "loop_plan_complete");
+    assert_nothing_committed(&fixture, "unsupported-done");
+}
+
+#[test]
+fn a_loop_allowed_exactly_its_floor_starts_and_takes_it() {
+    let floor = bound("LOOP_FLOOR_TURNS");
+    assert!(
+        floor < bound("LOOP_MAX_TURNS"),
+        "the premise: the floor is below the turn limit"
+    );
+    let fixture = fixture(floor + 2);
+    let _provider = start(&fixture, &never_done(floor + 2));
+    submit(&fixture, "at-the-floor", limit_for(floor));
+    settle(&fixture, "at-the-floor");
+
+    assert_eq!(
+        turns_taken(&fixture),
+        floor,
+        "a loop at its floor did not start"
+    );
+    assert_eq!(
+        end_reason(&the_loop(&fixture.data())),
+        "investigation_budget_exhausted"
+    );
+}
+
+#[test]
+fn a_stall_is_turns_in_a_row_and_progress_starts_it_again() {
+    // Two answers the same, a new one, the same again, then a finish: never
+    // `STALL_TURNS` unchanged turns in a row, so the loop finishes. Counted
+    // over the loop rather than in a row, the fourth turn would end it.
+    let stall = bound("STALL_TURNS");
+    assert_eq!(
+        stall, 2,
+        "the premise: this fixture is written for a stall of 2"
+    );
+    let limit = bound("LOOP_MAX_TURNS");
+    assert!(limit >= 5, "the premise: five turns fit");
+    let first = answer(&[("the ledger keeps arrival order", &["r1"])], false);
+    let second = answer(&[("the ledger never reorders", &["r1"])], false);
+    let fixture = fixture(limit + 1);
+    let _provider = start(
+        &fixture,
+        &looping::script(&[
+            first.clone(),
+            first,
+            second.clone(),
+            second,
+            answer(&[(FIRST, &["r1"])], true),
+        ]),
+    );
+    submit(&fixture, "in-a-row", limit_for(limit + 2));
+    settle(&fixture, "in-a-row");
+
+    assert_eq!(end_reason(&the_loop(&fixture.data())), "loop_finished");
+    assert_eq!(turns_taken(&fixture), 5);
+}
+
+#[test]
+fn a_finding_naming_a_chunk_twice_cites_it_once() {
+    let fixture = fixture(3);
+    let _provider = start(
+        &fixture,
+        &looping::script(&[answer(&[(FIRST, &["r1", "r1"])], true)]),
+    );
+    submit(&fixture, "twice", limit_for(10));
+    let settled = settle(&fixture, "twice");
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+
+    let sections = loop_sections(&sealed_packet(&fixture, "twice"));
+    assert_eq!(sections.len(), 1, "{sections:?}");
+    assert_eq!(
+        looping::citations(&sections[0]).len(),
+        1,
+        "a chunk named twice was cited twice: {sections:?}"
+    );
+}
+
+#[test]
+fn a_finding_without_support_beside_one_with_it_is_not_carried() {
+    // **Prose enters a packet only citing what it rests on.** The loop
+    // finishes on the supported finding; the other is in the finding
+    // artifact and not in the packet.
+    let fixture = fixture(3);
+    let _provider = start(
+        &fixture,
+        &looping::script(&[answer(
+            &[
+                (FIRST, &["r1"]),
+                ("RESTS-ON-NOTHING entries are reordered", &[]),
+            ],
+            true,
+        )]),
+    );
+    submit(&fixture, "beside", limit_for(10));
+    let settled = settle(&fixture, "beside");
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    assert_eq!(end_reason(&the_loop(&fixture.data())), "loop_finished");
+
+    let sealed = sealed_packet(&fixture, "beside");
+    assert_eq!(loop_sections(&sealed).len(), 1, "{sealed:?}");
+    let carried = loop_text(&sealed);
+    assert!(carried.contains(FIRST), "{carried}");
+    assert!(
+        !carried.contains("RESTS-ON-NOTHING"),
+        "a finding without support was carried: {carried}"
+    );
+}
+
+#[test]
+fn a_loop_over_a_file_absent_at_the_basis_ends_saying_so() {
+    let fixture = fixture(3);
+    let _provider = start(&fixture, &looping::script(&[looping::first_turn()]));
+    let mut arguments = looping::loop_arguments(&fixture, "absent", limit_for(10));
+    for argument in arguments.iter_mut() {
+        if *argument == format!("{}=source:{}", looping::ITEM, looping::PATH) {
+            *argument = format!("{}=source:not-in-the-tree.txt", looping::ITEM);
+        }
+    }
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let submitted = fixture.cbr(&arguments);
+    assert!(
+        submitted.status.success(),
+        "submit: {}",
+        String::from_utf8_lossy(&submitted.stderr)
+    );
+    settle(&fixture, "absent");
+
+    assert_eq!(
+        end_reason(&the_loop(&fixture.data())),
+        "source_absent_at_basis"
+    );
+    // Discovery may show the investigated file here, since the item names
+    // another; what only a turn is shown is the chunks it has read.
+    assert!(
+        !looping::bodies(&fixture.data())
+            .iter()
+            .any(|body| body.contains("Chunks read, with this one")),
+        "a turn was asked"
+    );
+    assert!(artifacts(&fixture.data(), "ckp.").is_empty());
+}
+
+#[test]
+fn a_finding_committed_before_the_plan_ends_names_what_it_did_not_read() {
+    // The loop finishes on its first turn of three: its finding's coverage
+    // is partial, with chunk 1's lines read and chunks 2 and 3 a typed
+    // omission.
+    let fixture = fixture(3);
+    let _provider = start(
+        &fixture,
+        &looping::script(&[answer(&[(FIRST, &["r1"])], true)]),
+    );
+    submit(&fixture, "early", limit_for(10));
+    settle(&fixture, "early");
+    assert!(
+        looping::committed(&the_loop(&fixture.data())),
+        "the premise"
+    );
+
+    let found = artifacts(&fixture.data(), "lfd.");
+    assert_eq!(found.len(), 1, "{found:?}");
+    let bytes = looping::fetched(&fixture, &found[0].0, &looping::digest_of(&found[0].1));
+    let finding = cbr_encoding::parse(&bytes).expect("a finding is canonical JSON");
+    let coverage = finding.get("coverage").expect("a coverage");
+    let lines = |member: &str| -> Vec<(i64, i64)> {
+        coverage
+            .get(member)
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+            .iter()
+            .map(|range| {
+                let at = |name: &str| match range.get(name) {
+                    Some(Value::Int(n)) => *n,
+                    _ => -1,
+                };
+                (at("start_line"), at("end_line"))
+            })
+            .collect()
+    };
+    let per = looping::lines_per_chunk() as i64;
+    assert_eq!(
+        coverage.get("completeness").and_then(Value::as_str),
+        Some("partial"),
+        "{coverage:?}"
+    );
+    assert_eq!(lines("read"), vec![(1, per)]);
+    assert_eq!(
+        lines("not_read"),
+        vec![(per + 1, 2 * per), (2 * per + 1, 3 * per)]
+    );
 }
 
 #[test]

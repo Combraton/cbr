@@ -556,6 +556,20 @@ fn a_deadline_that_passes_mid_loop_ends_it_asks_nothing_more_and_commits_nothing
     // two turns and not while one is being asked: turn 1 is committed, the
     // provider pauses, time moves past the deadline, and the next tick is
     // the one that must stop the loop. Turn 2 would have finished it.
+    a_deadline_mid_loop("2030-01-01T02:00:00Z");
+}
+
+#[test]
+fn a_deadline_reached_exactly_mid_loop_ends_it_too() {
+    // **The deadline's own instant is past it**, as it is for the job's
+    // deadline publication: a turn asked then would be asked of a request
+    // already published.
+    a_deadline_mid_loop("2030-01-01T01:00:00Z");
+}
+
+/// A loop whose request's deadline is 01:00, with the clock moved to `now`
+/// once its first turn is committed.
+fn a_deadline_mid_loop(now: &str) {
     let fixture = looping::fixture(4);
     let clock = fixture.directory.path().join("clock");
     looping::set_clock(&clock, "2030-01-01T00:00:00Z");
@@ -575,7 +589,7 @@ fn a_deadline_that_passes_mid_loop_ends_it_asks_nothing_more_and_commits_nothing
         String::from_utf8_lossy(&submitted.stderr)
     );
     wait_for(&fixture, REQUEST, AFTER_CHECKPOINT);
-    looping::set_clock(&clock, "2030-01-01T02:00:00Z");
+    looping::set_clock(&clock, now);
     looping::release(&fixture, AFTER_CHECKPOINT);
 
     let settled = settle(&fixture, REQUEST);
