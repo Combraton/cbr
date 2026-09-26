@@ -85,6 +85,41 @@ fn the_turn_asked_after_a_restart_is_byte_equal_to_the_one_an_uninterrupted_run_
 }
 
 #[test]
+fn a_turn_is_shown_the_working_state_and_nothing_of_the_accounting() {
+    // A checkpoint's accounting is sealed with it and never shown. Two runs
+    // of one loop whose accounting differs — another instant, and another
+    // charge a completion — while its working state does not, ask the
+    // second turn in the same bytes.
+    let investigated = looping::subject(4, &[]);
+    let turns = looping::script(&[first_turn(), finishing_turn()]);
+    let run = |instant: &str, usage: u64| {
+        let fixture = looping::fixture_with(&investigated);
+        let clock = fixture.directory.path().join("clock");
+        looping::set_clock(&clock, instant);
+        let provider = looping::start_with_members_charging(
+            &fixture,
+            &turns,
+            usage,
+            &format!(r#""clock":{{"file":"{}"}}"#, clock.display()),
+        );
+        submit(&fixture, REQUEST, limit_for(12));
+        settle(&fixture, REQUEST);
+        provider.stop();
+        turn_body(&fixture, 2)
+    };
+    let one = run("2030-01-01T00:00:00Z", 5000);
+    let other = run("2031-06-01T12:00:00Z", 7000);
+    assert!(
+        one.contains(FIRST),
+        "the premise: turn 2 was shown turn 1's finding"
+    );
+    assert_eq!(
+        one, other,
+        "a turn was shown something of its checkpoint's accounting"
+    );
+}
+
+#[test]
 fn text_a_turn_read_and_no_finding_carried_never_reaches_the_next_turn_and_a_finding_does() {
     const OUTSIDE: &str = "OUTSIDE-MARKER repository text no finding quotes";
     const INSIDE: &str = "INSIDE-MARKER entries are kept in arrival order";

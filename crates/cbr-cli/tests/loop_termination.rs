@@ -195,10 +195,11 @@ fn a_model_charging_200_thousand_a_call_is_stopped_before_its_job_ceiling_refuse
         .map(|(_, _, tokens)| tokens)
         .sum();
     assert!(spent <= 1_000_000, "the job spent {spent}: {charges:?}");
+    // The ledger writes a refusal of any ceiling as a `refusal` row.
     assert!(
         !charges
             .iter()
-            .any(|(_, kind, _)| kind == "job_over_ceiling"),
+            .any(|(_, kind, _)| kind == "refusal" || kind == "job_over_ceiling"),
         "the ledger refused a turn the loop should not have asked: {charges:?}"
     );
     assert_nothing_committed(&fixture, "costly");

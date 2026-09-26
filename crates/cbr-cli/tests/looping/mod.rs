@@ -362,6 +362,16 @@ pub fn start_with_members(
     ))
 }
 
+/// The same, charging `usage` a completion.
+pub fn start_with_members_charging(
+    fixture: &Fixture,
+    answers: &[String],
+    usage: u64,
+    more: &str,
+) -> Running {
+    fixture.start_configured(&format!("{},{more}", members(fixture, answers, &[], usage)))
+}
+
 /// Set a `clock.file` control to `instant`, atomically, as the runner does:
 /// the provider reads the file on every call and ignores a torn one.
 pub fn set_clock(file: &Path, instant: &str) {
