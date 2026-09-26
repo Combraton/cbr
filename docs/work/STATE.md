@@ -9,16 +9,58 @@ This is a dated navigation snapshot. Reconcile it with Git, linked issues and cu
 - **Owner decision, 2026-09-20, recorded at the m3c review: m3d has two pilot repositories**, as an amendment to [ADR 001](../decisions/001-standalone-v0.1-scope-and-stack.md) question 6. Knowscroll-v2 stays the decision-memory pilot; the owner's **brian2 fork** is added as a brownfield pilot, registered read-only, whose journey tests discovery and code flow rather than decision memory, whose oracle the owner writes before the run, and whose dirty working tree makes it the first journey to exercise the dirty path. **brian2 is CeCILL-licensed and this repository is MIT, so none of its bytes, excerpts or packets are committed here** — digests, paths, spans, counts and costs only. It is recorded now and acted on only after m3c is cleared; no other brian2 work belongs in this pull request.
 - **Inspected revisions:** protocol `v0.1.0` = `cbf8e4df9df2ca8a9b50264df6acace6e4c3a0fc`; combraton `9af69ce`; pio `e65b7c0`; benchmarks `c8d5878`.
 
-## This change — m5b: the loop and its checkpoints, on m5-arith's arithmetic
+## This change — m5b: the loop and its checkpoints
 
-On `m5b/loop`, off `main` at `80cdfbe`. **Not pushed.** No model has been called. The loop, its checkpoints, the commit as CBR's own principal, the five barriers, resume, the readable-set gate and replay are as [m5 READINESS §4](m5/READINESS.md#termination-and-checkpoints) describes them. This stage integrated them with m5-arith and the owner's decisions of 2026-09-26:
+On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at `6d5cb4d` (a merge, not a rebase). **Not pushed.** No model has been called. What was built is [m5 READINESS §4](m5/READINESS.md#termination-and-checkpoints) and [§8](m5/READINESS.md#8-every-new-bound-has-its-arithmetic-computed-by-a-test-and-a-fixture-that-reaches-it); J4's record is in [JOURNEYS](../verification/JOURNEYS.md#j4-a-loop-killed-at-each-boundary-commits-one-finding-and-none-it-never-derived--simulated).
 
-- **`m5-arith/convention` merged in at `6d5cb4d`**, a merge and not a rebase. m5-arith's `model::question_worst` (a first send and the widest repair) replaced m5b's four-send one, and m5b's re-pinning of discovery to 489,192 (`d08d682`) was reverted to m5-arith's figures: the flow 518,628, m4 READINESS §3 and `m4e_run.py` as m5-arith has them.
-- **Re-sized over every dialect** ([m5 READINESS §8](m5/READINESS.md#8-every-new-bound-has-its-arithmetic-computed-by-a-test-and-a-fixture-that-reaches-it)): a turn 51,620, six turns 309,720, in a room of 313,619. Six turns needed the read bound at 896 bytes; at 1,024 five fit.
-- **Decisions 8, 9, 10, 15 and 16** are in the code and in these documents, and no "pending" marker is left for them. The extension key is spelled `combraton.github.io/cbr-loop`, because the pinned `extension_key` pattern refuses `cbr/loop`; that spelling is this session's reading. A client's upload operation under `ckp.`, `lfd.` or `lch.` is `permission_denied`, `out_of_scope`.
-- **A turn is asked under `SERVING_COUNTING`** whatever the launch's control says, so the loop never runs under `Counting::Always`.
+- **The loop.** A request asks for it by a required extension (decision 8), spelled `combraton.github.io/cbr-loop` because the pinned `extension_key` pattern refuses `cbr/loop`; the spelling is this session's reading. One turn a tick, after the compile's items and discovery. Each turn is one M4 question over a fixed chunk, asked under `SERVING_COUNTING` whatever the launch's control says. It seals checkpoints `ckp.`, chunks `lch.` and one finding `lfd.`, committed as CBR's own principal through the upload path. Step 6 admits that commit within the job's view (decision 10), and the three prefixes are reserved for CBR (decision 15).
+- **Sized over every dialect** (decision 16): a turn's worst case is 51,620, and six turns cost 309,720, in a room of 313,619. The read bound is 896 bytes; at 1,024 bytes five turns fit.
+- **`m5-arith` merged in.** Its `model::question_worst` replaced m5b's four-send version, and `d08d682`'s re-pinning of discovery to 489,192 was reverted.
+- **J4, simulated**, through `cbr` (`journey_four.rs`): killed at `loop.commit.after_apply` and restarted, it leaves one `lfd.` artifact and one sealed event, with no model call after the restart. `cbr expand` returns each citation's chunk, and a narrow grant is refused the finding. The control is worded as decided (decision 9): M12 gives two findings, and M13 a typed conflict and no section.
 
-**Still to do for m5b** (the brief's steps 5 to 7): the J4 journey through the public client with the plan's evidence, READINESS §4/§8/§9 and m4 §6 as built, the plan's §9 mutants run again at the new head and listed here, the seven conformance suites, `cbr context --loop`'s usage text, the open policy questions, and verification.
+### m5b's open policy questions, answered here for the owner to overturn
+
+1. **Confirming a commit when the command history is gone: yes, by reading.** When step 5 refuses a recorded command with `dedupe_history_unavailable`, the loop reads the finding it recorded. It must be sealed, not purged, under the loop's readable set, produced by the `provider_id`, with the recorded digest and size, and with those bytes on disk. Then the commit is confirmed; anything else ends `commit_unconfirmed`. Nothing is rebuilt. Tests: three rows in `loop_crash_matrix.rs`.
+2. **A client principal equal to the `provider_id`: refused.** Such a client would share the loop's command history and could take a derivable command id first. The launch refuses it as `principal`, as an authority or as a credential's principal; `--issue-credential` refuses it; and `core.authenticate` refuses a stored credential for it. Tests: two in `production_and_restart.rs`.
+3. **Salting the `lfd.` id: not done.** The reservation (decision 15) refuses a client's upload under the id, and (2) keeps every client out of CBR's command history. So knowing the id gives a client no route to write under it.
+
+### Mutants: plan §9's, and this stage's
+
+**36 mutants, all killed.** Each was applied by exact replacement in a private `git archive` copy of `73dbed7`, with its own target directory. The workspace was built there, and targeted binaries were run: the `investigation::` and `derivation::` unit tests, `loop_termination`, `loop_resume`, `loop_crash_matrix`, `journey_four`, `loop_planted`, `loop_replay`, `loop_view`, `derivation_replay` and `derivation_view`, or `production_and_restart` for the three launch guards. **They were not run against the whole workspace.** The figure after each name is its failing tests.
+
+| Group | Mutants |
+|---|---|
+| Doors | D-fetch 7, D-inspect 6, D-list 6, D-replay 2, D-resume 1, D-open 3, D-seal-ckp 45, D-seal-der 28 |
+| Termination | T-limit 2, T-done 1, T-units 2, T-stall 1, T-ceiling 1 |
+| Resume and prose | P-accounting 2, P-trim 7 |
+| Replay | R-context 1, R-whole 1, R-ambiguous 3, R-commits 2 |
+| The commit (J4) | M12 5 and M13 2, each failing `journey_four`; M14 3, S4 1, C3 1, D1 1, S2 4 |
+| This stage | C2 2; Q-state 1, Q-set 1, Q-principal 1, Q-digest 1; G-load 1, G-issue 1, G-auth 1; X-reserved 1 (decision 15); A-always 1 (a turn under the launch's counting) |
+
+**Four survived the tests at `73dbed7`.** Each was killed after its test was strengthened, re-run in the private copy:
+
+- **Q-state and Q-digest** (`5a73dd0`). Once the edited record stopped naming the recorded bytes, the restart's collection deleted them, so the check on the bytes refused whatever the other checks said. Now a second sealed record keeps the bytes, and the row asserts they are there.
+- **T-ceiling** (`e7de56b`). The ledger writes a ceiling's refusal as a `refusal` row, so the row's check for a `job_over_ceiling` row could not fail. It now checks both.
+- **P-accounting** (`e7de56b`). The byte-equal resume test compares two runs whose accounting differs only when their instants fall in different seconds. `a_turn_is_shown_the_working_state_and_nothing_of_the_accounting` runs one loop under two clock instants and two charges.
+
+**Not built: "resume reads `model_calls`".** No loop code path reads it. `with_its_turn_records_purged_and_its_recordings_gone_a_resumed_loop_reaches_the_same_finding` is the guard.
+
+### Gates
+
+- **Whole workspace**, once, through `wslot`, at `4d93ec6` (the code and tests as they stand; later commits are documents): **853 tests over 51 `test result` lines.** 842 passed, 1 ignored (`stall.rs`) and 10 failed. The 10 are the keychain fake tool's `TimedOut` load flake, all in `keychain::tests`; that module re-run alone passed 19 of 19. Per crate: `cbr-cli` 247 over 28 lines, `cbr-provider` 539 over 8, `cbr-memory` 40 over 8, `cbr-encoding` 20 over 4 and `cbr-identity` 7 over 3.
+- **The seven conformance suites** at `4d93ec6`, each checked with `check_results.py`, with the `target` symlink only while they ran: core 130 pass and 5 unsupported; socket 11 and 2; evidence 16; knowledge 10; context 11; composition 3 pass and 11 unsupported. Stream's first run had 23 pass and 1 timeout, on its first fixture (`stream.control-methods-not-served`, the named load flake); re-run alone, it had 24 pass.
+- fmt, `clippy -D warnings`, `build --locked`, `check_docs.py`, `verify_pin.py`, the path grep, and `git diff --check` against `m5-arith/convention`.
+
+### Recorded, not changed
+
+- An internal error on one of CBR's own commands ends the loop `commit_unconfirmed` rather than retrying next tick. Nothing can inject that error in a test.
+- m4d's replay door trusts a selection or discovery record's stated question digest (pre-existing). Recomputing the digest in `retained` would close it.
+- `loop_plan_diverged` has no row that reaches it: an at-rest edit of the plan's digest is caught first by the checkpoint's id check.
+- Two loops that reach one working state share the first loop's checkpoint record.
+- `context.expand` of a loop's citation checks `may_read` only, as for every citation.
+- `apply_loop_commits` reads every loop record on every tick.
+- CBR's step 2 does not check an extension key against the pinned pattern (pre-existing).
+- m5 READINESS §9's order paragraph still calls m5-arith and m5-settle proposals. The owner's decisions 11 and 13 arrive with main's merge, which carries the numbered list 7–18 these documents cite.
 
 ## Earlier — m5-arith: one worst-case convention, and the candidate cut
 
