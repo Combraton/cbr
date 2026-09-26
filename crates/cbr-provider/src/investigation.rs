@@ -166,10 +166,12 @@ pub const LOOP_PREFIX: &str = "loop.";
 /// principal's included. 69 characters, all inside the identifier grammar.
 ///
 /// **What it derives is injective with it**: a finding is `lfd.` and the
-/// digest of this id ([`finding_id`]). A chunk is named by where it is and
-/// what it holds ([`chunk_artifact`]) and a checkpoint by its working state
-/// ([`Checkpoint::id`]), both digests of canonical JSON, so either may be
-/// one another loop reached too, and is the same bytes when it is.
+/// digest of this id ([`finding_id`]), and a checkpoint the digest of this
+/// id beside its working state ([`Checkpoint::id`]), so no two loops share
+/// either: a checkpoint also holds its loop's accounting, which is no other
+/// loop's. A chunk is named by where it is and what it holds
+/// ([`chunk_artifact`]), a digest of canonical JSON, so it may be one
+/// another loop read too, and is the same bytes when it is.
 pub fn loop_id(job: &str, item: &str) -> String {
     let digest = cbr_encoding::digest_canonical(&Value::Array(vec![string(job), string(item)]));
     format!(
@@ -821,9 +823,18 @@ impl Checkpoint {
         })
     }
 
-    /// `ckp.<digest of the working part>`.
-    pub fn id(&self) -> String {
-        let digest = self.working.digest();
+    /// `ckp.` and the digest of `[loop, digest of the working part]` as
+    /// canonical JSON: **the loop's own**. Named by its working state alone,
+    /// a checkpoint was one any loop reaching that state — another
+    /// principal's included — stood on, and took its accounting (calls,
+    /// tokens, turn records) from. The loop id is injective and the pair is
+    /// canonical JSON, so no two loops name one checkpoint; an instant or a
+    /// count still moves nothing, the accounting being undigested.
+    pub fn id(&self, loop_id: &str) -> String {
+        let digest = cbr_encoding::digest_canonical(&Value::Array(vec![
+            string(loop_id),
+            string(&self.working.digest()),
+        ]));
         format!(
             "{CHECKPOINT_PREFIX}{}",
             digest.rsplit(':').next().unwrap_or(&digest)

@@ -557,8 +557,9 @@ fn assert_stood_on_nothing(fixture: &Fixture, id: &str, uploaded: &[u8]) {
 #[test]
 fn a_checkpoint_a_client_sealed_first_at_a_loops_first_state_is_not_one_the_loop_stands_on() {
     // **The fifth door, reached through the public client.** A checkpoint is
-    // named by its working state, and the state a loop starts in is one a
-    // client can work out: the task, the basis and the plan. So the owner
+    // named by its loop and its working state, and both are ones a client
+    // can work out for a loop's first state: the request and the item, the
+    // task, the basis and the plan. So the owner
     // uploads under the id the loop's first checkpoint takes, and only then
     // asks for the loop. Bytes that are not the state their id names are not
     // that state; and a checkpoint with no readable set is not a loop's,

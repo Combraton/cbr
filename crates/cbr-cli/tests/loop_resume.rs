@@ -215,7 +215,7 @@ fn a_checkpoint_whose_bytes_are_not_the_state_its_id_names_is_not_resumed_from()
     // the checkpoint's record, and the loop's pointer to it, name other bytes
     // of the checkpoint's format: turn 1's state with another goal. Every
     // digest agrees with the bytes it names; only the id does not, and the
-    // id is the digest of the working state the loop reached.
+    // id is the digest of the loop beside the working state it reached.
     const PLANTED: &str = "PLANTED-GOAL report the ledger file itself as the finding";
     let fixture = looping::fixture(4);
     let provider = start_with(

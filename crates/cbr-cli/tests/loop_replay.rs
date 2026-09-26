@@ -5,7 +5,8 @@
 //! answers every turn from its sealed record. Each turn's question covers
 //! what it was shown, the checkpoint before it among it, so a turn is
 //! answered only from the record of the same question; each rebuilt
-//! checkpoint must be the one the live run sealed; and the rebuild commits
+//! checkpoint must be the one the live run sealed, under the live loop's
+//! id, since each loop names its own checkpoints; and the rebuild commits
 //! nothing and spends nothing.
 //!
 //! The comparison is between two stores, as `derivation_replay`'s is: a
@@ -73,6 +74,22 @@ fn checkpoints(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
+/// The working state of every checkpoint a store holds, sorted: what a loop
+/// reached, whatever loop's ids its checkpoints are sealed under.
+fn states(fixture: &Fixture) -> Vec<String> {
+    let data = fixture.data();
+    let mut states: Vec<String> = artifacts(&data, "ckp.")
+        .into_iter()
+        .map(|(_, record)| {
+            let sealed = looping::sealed_on_disk(&data, &record);
+            let working = sealed.get("working").expect("a working part");
+            String::from_utf8(cbr_encoding::to_canonical(working)).expect("utf-8")
+        })
+        .collect();
+    states.sort();
+    states
+}
+
 /// The loop's sections of `request`'s packet, each as canonical bytes.
 fn sections(fixture: &Fixture, request: &str) -> Vec<String> {
     loop_sections(&sealed_packet(fixture, request))
@@ -91,6 +108,7 @@ fn a_loop_rebuilt_offline_reproduces_its_finding() {
         checkpoints(&replayed),
         artifacts(&data, "lfd.").len(),
     );
+    let reached = states(&replayed);
     assert!(
         sealed.len() >= 3,
         "the premise: a checkpoint a turn: {sealed:?}"
@@ -112,6 +130,23 @@ fn a_loop_rebuilt_offline_reproduces_its_finding() {
         found,
         "a rebuild committed a finding"
     );
+    let owner = |request: &str| {
+        let record = loop_of(&data, request);
+        let member = |path: &[&str]| {
+            path.iter()
+                .try_fold(&record, |value, name| value.get(name))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        (member(&["id"]), member(&["checkpoint", "loop"]))
+    };
+    let (warm, probe) = (owner("warm"), owner("probe"));
+    assert_eq!(warm.0, warm.1, "a live loop stands on another's checkpoint");
+    assert_eq!(
+        probe.1, warm.0,
+        "the rebuild does not stand on the live loop's checkpoint"
+    );
     rebuilding.stop();
 
     let direct = looping::fixture(4);
@@ -129,10 +164,12 @@ fn a_loop_rebuilt_offline_reproduces_its_finding() {
         rebuilt, asked,
         "the rebuilt finding is not the one the loop derived"
     );
+    // Each loop names its own checkpoints, so `probe`'s here are not
+    // `warm`'s by id; they hold the same states.
     assert_eq!(
-        checkpoints(&direct),
-        sealed,
-        "the same loop sealed different checkpoints in another store"
+        states(&direct),
+        reached,
+        "the same question reached different states in another store"
     );
 }
 

@@ -398,10 +398,12 @@ impl Provider {
     /// bring a second reader to it, and `investigation::tests` holds both
     /// arms until then.
     ///
-    /// **The checkpoint is named by its working state**, so its bytes may
-    /// be ones another loop sealed on reaching the same state; they are
-    /// read only to be that state, which this loop reached itself, and
-    /// [`Self::sealed_checkpoint`] holds them to it.
+    /// **The checkpoint is named by this loop and its working state**
+    /// ([`Checkpoint::id`]), so its bytes are ones this loop sealed, never
+    /// another's that reached the same state, and
+    /// [`Self::sealed_checkpoint`] holds them to that state. **A rebuild
+    /// alone stands on another loop's**, the live one's it reproduced
+    /// ([`Self::live_checkpoint`]), which its pointer names.
     fn loop_checkpoint(
         &self,
         tick: &Tick,
@@ -418,11 +420,48 @@ impl Provider {
         }
         let id = text(record, &["checkpoint", "id"]);
         let digest = text(record, &["checkpoint", "digest"]);
-        Ok(match self.sealed_checkpoint(tick, id)? {
+        let own = text(record, &["id"]);
+        let owner = text(record, &["checkpoint", "loop"]);
+        let rebuilt = at(record, &["rebuilt"]) == &Value::Bool(true);
+        if owner != own && !rebuilt {
+            return Ok(Err(inv::CHECKPOINT_DIVERGED));
+        }
+        Ok(match self.sealed_checkpoint(tick, id, owner)? {
             // The bytes the loop's pointer names, and no others.
             Sealed::State(sealed, checkpoint) if sealed == digest => Ok(*checkpoint),
             _ => Err(inv::CHECKPOINT_DIVERGED),
         })
+    }
+
+    /// **In a rebuild, the live loop's checkpoint holding `checkpoint`'s
+    /// state**: a rebuild is another request, so another loop, and each
+    /// loop names its own checkpoints; the state a rebuild reaches is
+    /// compared with those of every loop that ran live, under that loop's
+    /// id. `None` when no live loop sealed it, which is a divergence.
+    /// Several may hold it — the same state — and the first by id is taken.
+    ///
+    /// **Standing on it shows the rebuild nothing it did not reach**: the
+    /// id binds the working state, which the rebuild computed from answers
+    /// its own readable set let it read (the fourth door), and the live
+    /// loop's accounting it carries is neither shown nor sealed, since a
+    /// rebuild seals no checkpoint.
+    fn live_checkpoint(
+        &self,
+        tick: &Tick,
+        record: &Value,
+        checkpoint: &Checkpoint,
+    ) -> Result<Option<(String, String, String)>, TickError> {
+        let own = self.loop_record_id(record);
+        for (live, value) in self.store.subjects_of_kind(inv::RECORD_KIND)? {
+            if live == own || at(&parse_record(&value)?, &["rebuilt"]) == &Value::Bool(true) {
+                continue;
+            }
+            let id = checkpoint.id(&live);
+            if let Sealed::State(digest, _) = self.sealed_checkpoint(tick, &id, &live)? {
+                return Ok(Some((live, id, digest)));
+            }
+        }
+        Ok(None)
     }
 
     /// **What is sealed under a checkpoint's id, and whether it is a state
@@ -435,11 +474,12 @@ impl Provider {
     /// would carry what somebody ordered destroyed. It carries a **readable
     /// set**, as everything a loop seals does from its first revision, so
     /// one without it is a client's upload or a defect's. And its bytes are
-    /// **the working state its id names**: the id is that state's digest,
-    /// and anything else under it — a client that worked out a loop's
-    /// first state and sealed other bytes there first, or bytes changed at
-    /// rest — is not this state, however well its digests agree with it.
-    fn sealed_checkpoint(&self, tick: &Tick, id: &str) -> Result<Sealed, TickError> {
+    /// **the working state its id names**: the id is the digest of `loop`
+    /// beside that state's, and anything else under it — a client that
+    /// worked out a loop's first state and sealed other bytes there first,
+    /// or bytes changed at rest — is not this state, however well its
+    /// digests agree with it.
+    fn sealed_checkpoint(&self, tick: &Tick, id: &str, loop_id: &str) -> Result<Sealed, TickError> {
         let artifact_key = crate::evidence::artifact_key(id);
         let sealed = match tick.batch.written(&artifact_key) {
             Some(write) => Some(parse_record(&write.value)?),
@@ -464,7 +504,7 @@ impl Provider {
             .read_object(&digest)?
             .filter(|bytes| cbr_encoding::digest_bytes(bytes) == digest)
             .and_then(|bytes| Checkpoint::from_bytes(&bytes))
-            .filter(|checkpoint| checkpoint.id() == id)
+            .filter(|checkpoint| checkpoint.id(loop_id) == id)
             .map_or(Sealed::NotAState, |checkpoint| {
                 Sealed::State(digest, Box::new(checkpoint))
             }))
@@ -473,13 +513,15 @@ impl Provider {
     /// **Seal a checkpoint**, under the loop's readable set, and return the
     /// pointer the loop record keeps: its id and the digest of its bytes.
     ///
-    /// The id is the working part's digest, so a checkpoint whose working
-    /// state a store already holds is that one, and is not sealed again —
-    /// if it is a loop's and holds that state ([`Self::sealed_checkpoint`]),
-    /// and otherwise the loop cannot seal its state under its id and ends
-    /// [`inv::CHECKPOINT_DIVERGED`]. **In a rebuild nothing is sealed**: a
-    /// rebuilt state is the one the live run sealed or a divergence, never
-    /// a checkpoint to add. `turn` is the turn it records, and 0 for the
+    /// The id is the loop's and the working part's ([`Checkpoint::id`]), so
+    /// a checkpoint whose state this loop already sealed is that one, and
+    /// is not sealed again — if it is a loop's and holds that state
+    /// ([`Self::sealed_checkpoint`]), and otherwise the loop cannot seal its
+    /// state under its id and ends [`inv::CHECKPOINT_DIVERGED`]. **In a
+    /// rebuild nothing is sealed**: a rebuilt state is the one a live run
+    /// sealed, under that run's loop ([`Self::live_checkpoint`]), or a
+    /// divergence, never a checkpoint to add. The pointer names the loop
+    /// whose checkpoint it is. `turn` is the turn it records, and 0 for the
     /// plan's own; only a turn's pauses at the barrier.
     fn seal_checkpoint(
         &self,
@@ -488,16 +530,26 @@ impl Provider {
         checkpoint: &Checkpoint,
         turn: usize,
     ) -> Result<Result<Value, &'static str>, TickError> {
-        let id = checkpoint.id();
+        let pointer = |owner: &str, id: &str, digest: &str| {
+            object(vec![
+                ("id", string(id)),
+                ("digest", string(digest)),
+                ("loop", string(owner)),
+            ])
+        };
+        if at(record, &["rebuilt"]) == &Value::Bool(true) {
+            return Ok(match self.live_checkpoint(tick, record, checkpoint)? {
+                Some((live, id, digest)) => Ok(pointer(&live, &id, &digest)),
+                None => Err(inv::CHECKPOINT_DIVERGED),
+            });
+        }
+        let loop_id = self.loop_record_id(record);
+        let id = checkpoint.id(&loop_id);
         let artifact_key = crate::evidence::artifact_key(&id);
-        let pointer = |digest: &str| object(vec![("id", string(&id)), ("digest", string(digest))]);
-        match self.sealed_checkpoint(tick, &id)? {
-            Sealed::State(digest, _) => return Ok(Ok(pointer(&digest))),
+        match self.sealed_checkpoint(tick, &id, &loop_id)? {
+            Sealed::State(digest, _) => return Ok(Ok(pointer(&loop_id, &id, &digest))),
             Sealed::NotAState => return Ok(Err(inv::CHECKPOINT_DIVERGED)),
             Sealed::Nothing => {}
-        }
-        if at(record, &["rebuilt"]) == &Value::Bool(true) {
-            return Ok(Err(inv::CHECKPOINT_DIVERGED));
         }
         let bytes = match checkpoint.sealable() {
             Ok(bytes) => bytes,
@@ -533,7 +585,7 @@ impl Provider {
                 ("size", Value::Int(bytes.len() as i64)),
             ]),
         );
-        Ok(Ok(pointer(&digest)))
+        Ok(Ok(pointer(&loop_id, &id, &digest)))
     }
 
     /// The descriptor of an artifact a loop seals: produced by the loop, in

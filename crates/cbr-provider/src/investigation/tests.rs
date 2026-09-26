@@ -555,17 +555,21 @@ fn accounting_is_neither_digested_nor_shown_and_is_sealed() {
         working,
         accounting: accounting("2031-12-30T23:58:57Z", 564_738),
     };
-    let hex = before.working.digest();
-    let hex = hex.rsplit(':').next().unwrap_or_default();
-    assert!(!hex.is_empty(), "the working part has no digest");
+    let owner = loop_id("r", "f");
+    let named = cbr_encoding::digest_canonical(&Value::Array(vec![
+        string(&owner),
+        string(&before.working.digest()),
+    ]));
+    let hex = named.rsplit(':').next().unwrap_or_default();
+    assert!(!hex.is_empty(), "the pair has no digest");
     assert_eq!(
-        before.id(),
+        before.id(&owner),
         format!("ckp.{hex}"),
-        "a checkpoint is named by its working part"
+        "a checkpoint is named by its loop and its working part"
     );
     assert_eq!(
-        before.id(),
-        later.id(),
+        before.id(&owner),
+        later.id(&owner),
         "an instant or a count moved the id"
     );
     let shown = before.working.shown();
@@ -581,6 +585,34 @@ fn accounting_is_neither_digested_nor_shown_and_is_sealed() {
         later.bytes(),
         "the accounting is not sealed with the checkpoint"
     );
+}
+
+#[test]
+fn no_two_loops_share_a_checkpoint_whatever_state_they_reach() {
+    // **A checkpoint is its loop's own.** Named by its working state alone,
+    // a loop that reached the state another loop sealed — another
+    // principal's included — stood on those bytes, and took on their
+    // accounting: the calls, the tokens and the turn records of a loop it
+    // is not. The id names the loop too, and the loop's id is injective,
+    // so the pair is.
+    let checkpoint = Checkpoint {
+        working: small_working(),
+        accounting: accounting("2026-09-26T00:00:00Z", 1),
+    };
+    let ids = [
+        checkpoint.id(&loop_id("a", "b.c")),
+        checkpoint.id(&loop_id("a.b", "c")),
+        checkpoint.id(&loop_id("mine", "f")),
+        checkpoint.id(&loop_id("theirs", "f")),
+    ];
+    for (n, id) in ids.iter().enumerate() {
+        assert!(id.starts_with("ckp."), "{id}");
+        assert!(crate::envelope::is_identifier(id), "{id}");
+        assert!(
+            ids[n + 1..].iter().all(|other| other != id),
+            "two loops share checkpoint {id}"
+        );
+    }
 }
 
 #[test]
@@ -630,7 +662,7 @@ fn a_pin_is_its_items_repository_and_tree_and_binds_the_whole_basis() {
             },
             accounting: accounting("2026-09-26T00:00:00Z", 1),
         }
-        .id()
+        .id(&loop_id("r", "f"))
     };
     assert_ne!(
         checkpoint(narrow),

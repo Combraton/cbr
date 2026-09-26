@@ -245,6 +245,162 @@ fn another_principals_loop_that_ended_early_does_not_skip_the_owners() {
     assert!(contents(&inferred(&fixture, "a.b")).contains(OTHER));
 }
 
+// ---- a checkpoint is its loop's own ------------------------------------------------
+
+/// The sealed checkpoint `id`: its artifact record, and its bytes as parsed.
+fn checkpoint(fixture: &Fixture, id: &str) -> (Value, Value) {
+    let data = fixture.data();
+    let (_, record) = artifacts(&data, id)
+        .into_iter()
+        .find(|(found, _)| found == id)
+        .unwrap_or_else(|| panic!("no checkpoint {id}"));
+    let sealed = looping::sealed_on_disk(&data, &record);
+    (record, sealed)
+}
+
+fn at<'a>(value: &'a Value, path: &[&str]) -> &'a Value {
+    path.iter()
+        .try_fold(value, |value, name| value.get(name))
+        .unwrap_or(&Value::Null)
+}
+
+#[test]
+fn two_loops_that_reach_one_working_state_each_stand_on_their_own_checkpoints() {
+    // **A checkpoint is its loop's.** Two requests, the same question over
+    // the same file at the same basis, answered alike: the two loops reach
+    // the same working state at every turn. Named by that state alone,
+    // the second loop's checkpoints were the first's — it stood on the
+    // first loop's bytes, whose accounting (its calls, its tokens, its
+    // turn records) is not the second's, and whose readable set was sealed
+    // for the first job.
+    let fixture = looping::fixture(3);
+    let mut answers = script(&[first_turn(), finishing_turn()]);
+    answers.extend(script(&[first_turn(), finishing_turn()]));
+    let _provider = start(&fixture, &answers);
+    looping::submit(&fixture, "one", limit_for(12));
+    assert_eq!(state(&settle(&fixture, "one")), "ready");
+    looping::submit(&fixture, "two", limit_for(12));
+    assert_eq!(state(&settle(&fixture, "two")), "ready");
+
+    let data = fixture.data();
+    let loops = [loop_of(&data, "one"), loop_of(&data, "two")];
+    let pointed: Vec<String> = loops
+        .iter()
+        .map(|record| {
+            assert_eq!(end_reason(record), "loop_finished", "{record:?}");
+            at(record, &["checkpoint", "id"])
+                .as_str()
+                .expect("the loop stands on a checkpoint")
+                .to_string()
+        })
+        .collect();
+    let sealed: Vec<(Value, Value)> = pointed.iter().map(|id| checkpoint(&fixture, id)).collect();
+    assert_eq!(
+        at(&sealed[0].1, &["working"]),
+        at(&sealed[1].1, &["working"]),
+        "the premise: the two loops reached one working state"
+    );
+    assert_ne!(pointed[0], pointed[1], "two loops stand on one checkpoint");
+    for (record, (artifact, bytes)) in loops.iter().zip(&sealed) {
+        assert_eq!(
+            at(artifact, &["descriptor", "source", "id"]),
+            at(record, &["id"]),
+            "a loop stands on a checkpoint another loop sealed"
+        );
+        assert_eq!(
+            at(artifact, &["descriptor", "scope"]),
+            at(record, &["job"]),
+            "a loop stands on a checkpoint sealed in another job's scope"
+        );
+        let turns = at(bytes, &["accounting", "turn_records"])
+            .as_array()
+            .map_or(0, <[Value]>::len);
+        assert_eq!(
+            turns, 2,
+            "a loop's checkpoint counts turns it did not take: {bytes:?}"
+        );
+    }
+    let records = |bytes: &Value| at(bytes, &["accounting", "turn_records"]).clone();
+    assert_ne!(
+        records(&sealed[0].1),
+        records(&sealed[1].1),
+        "the two loops' checkpoints hold one accounting"
+    );
+    for (_, bytes) in &sealed {
+        assert!(
+            at(bytes, &["accounting", "turn_records"])
+                .as_array()
+                .is_some_and(|ids| !ids.is_empty()),
+            "{bytes:?}"
+        );
+    }
+    let ids: Vec<String> = artifacts(&data, "ckp.")
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        ids.len(),
+        6,
+        "each loop seals its plan's checkpoint and one a turn: {ids:?}"
+    );
+}
+
+#[test]
+fn a_live_loop_whose_pointer_names_another_loops_checkpoint_does_not_stand_on_it() {
+    // Only a rebuild stands on another loop's checkpoint. A live loop's
+    // pointer rewritten at rest to name another loop's — its id, its bytes'
+    // digest and its loop, all of which agree — is a divergence, and the
+    // other loop's findings are not carried.
+    let fixture = looping::fixture(4);
+    let first = start(&fixture, &script(&[first_turn(), finishing_turn()]));
+    looping::submit(&fixture, "one", limit_for(12));
+    assert_eq!(state(&settle(&fixture, "one")), "ready");
+    first.stop();
+    let provider = start_with(
+        &fixture,
+        &script(&[answer(&[(OTHER, &["r1"])], false), finishing_turn()]),
+        &[AFTER_CHECKPOINT],
+        5000,
+    );
+    looping::submit(&fixture, "two", limit_for(12));
+    wait_for(&fixture, "two", AFTER_CHECKPOINT);
+    provider.stop();
+
+    let data = fixture.data();
+    let theirs = at(&loop_of(&data, "one"), &["checkpoint"]).clone();
+    let mine = loop_of(&data, "two");
+    assert_eq!(
+        at(&theirs, &["loop"]),
+        at(&loop_of(&data, "one"), &["id"]),
+        "the premise: a live loop's pointer names its own loop"
+    );
+    let id = member(&mine, "id").to_string();
+    looping::edit_while_stopped(&data, "cbr.loop", &id, |record| {
+        *looping::member_at(record, &["checkpoint"]) = theirs.clone();
+    });
+    let asked = bodies_showing(&data, 2).len();
+
+    let _restarted = start(&fixture, &[finishing_turn()]);
+    settle(&fixture, "two");
+    let data = fixture.data();
+    let record = loop_of(&data, "two");
+    assert_eq!(
+        end_reason(&record),
+        "loop_checkpoint_diverged",
+        "{record:?}"
+    );
+    assert_eq!(
+        bodies_showing(&data, 2).len(),
+        asked,
+        "a turn was asked from another loop's checkpoint"
+    );
+    let carried = contents(&inferred(&fixture, "two"));
+    assert!(
+        !carried.contains(SECOND),
+        "`two` carried `one`'s findings: {carried}"
+    );
+}
+
 // ---- a record that is not the job's own ------------------------------------------
 
 const REQUEST: &str = "mine";
