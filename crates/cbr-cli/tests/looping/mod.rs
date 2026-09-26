@@ -335,6 +335,28 @@ pub fn start_with(fixture: &Fixture, answers: &[String], barriers: &[&str], usag
     fixture.start_configured(&members(fixture, answers, barriers, usage))
 }
 
+/// The same, with more launch members after the loop's: a conformance test
+/// control such as `clock` or `dedupe`, written as JSON members.
+pub fn start_with_members(
+    fixture: &Fixture,
+    answers: &[String],
+    barriers: &[&str],
+    more: &str,
+) -> Running {
+    fixture.start_configured(&format!(
+        "{},{more}",
+        members(fixture, answers, barriers, 5000)
+    ))
+}
+
+/// Set a `clock.file` control to `instant`, atomically, as the runner does:
+/// the provider reads the file on every call and ignores a torn one.
+pub fn set_clock(file: &Path, instant: &str) {
+    let temporary = file.with_extension("tmp");
+    std::fs::write(&temporary, instant).expect("writes the clock");
+    std::fs::rename(&temporary, file).expect("replaces the clock");
+}
+
 // ---- driving it through the public client ------------------------------------------------
 
 /// `cbr context` for a loop over the investigated file, with `investigation`

@@ -19,9 +19,17 @@
 //! owner's ruling (B) is pending): with the commit's durable identity removed
 //! — the commit rebuilt on resume rather than re-sent (M12) — the last row
 //! sees two findings or a conflict; with deduplication removed for CBR's own
-//! commands (M13) it sees a typed conflict and no section. **J4's second
-//! clause** is the last two rows: a restart whose next turn fails, and a
-//! cancellation, each report no finding the loop never derived (M14).
+//! commands (M13) it sees a typed conflict and no section. The row after it
+//! edits the recorded commit at rest: **CBR's own commands are checked as a
+//! client's are**, so it is refused at step 4 and seals nothing (S4 skips
+//! step 4 for them). **J4's second clause** is the three rows after that: a
+//! restart whose next turn fails, a cancellation and a deadline, each report
+//! no finding the loop never derived (M14 for the first, D1 for the last).
+//!
+//! **The last row is the conformance arm, a finding and not a control**:
+//! with the deduplication history gone, the recorded commit cannot be
+//! confirmed, and the loop says so and carries nothing rather than rebuild
+//! it.
 //!
 //! **No model is called.** The transport is the `model.fake` control.
 
@@ -293,6 +301,100 @@ fn a_kill_after_the_commit_is_applied_sends_its_recorded_commands_again_and_seal
     assert_finished_once(&fixture);
 }
 
+/// The member `name` of an object, to change in place.
+fn member<'a>(value: &'a mut cbr_encoding::Value, name: &str) -> &'a mut cbr_encoding::Value {
+    let cbr_encoding::Value::Object(members) = value else {
+        panic!("{name}: not an object")
+    };
+    &mut members
+        .iter_mut()
+        .find(|(member, _)| member == name)
+        .unwrap_or_else(|| panic!("no member {name}"))
+        .1
+}
+
+#[test]
+fn a_recorded_commit_edited_at_rest_is_refused_as_a_clients_would_be_and_seals_nothing() {
+    // **CBR's own commands are checked as a client's are**, step 4 first:
+    // the recorded commit is sent exactly as recorded, and its digest is
+    // recomputed on the way in. Here, while the provider is stopped before
+    // sending it, the loop record's commit is edited to seal other bytes —
+    // the prepare's digest and size and the append's data changed together,
+    // so that nothing after step 4 could tell — and its command digests are
+    // left as they were.
+    const FORGED: &[u8] = br#"{"forged":"a finding no turn derived"}"#;
+    let fixture = killed_at(BEFORE_APPLY, &[first_turn(), finishing_turn()]);
+    let data = fixture.data();
+    let mut record = the_loop(&data);
+    let id = record
+        .get("id")
+        .and_then(cbr_encoding::Value::as_str)
+        .expect("the loop's id")
+        .to_string();
+    let commands = member(member(&mut record, "pending_commit"), "commands");
+    let cbr_encoding::Value::Array(commands) = commands else {
+        panic!("the recorded commands are a list")
+    };
+    let mut appends = 0;
+    for command in commands.iter_mut() {
+        let operation = command
+            .get("operation")
+            .and_then(cbr_encoding::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let payload = member(member(command, "envelope"), "payload");
+        match operation.as_str() {
+            "evidence.upload.prepare" => {
+                *member(payload, "digest") =
+                    cbr_encoding::Value::String(cbr_encoding::digest_bytes(FORGED));
+                *member(payload, "size") = cbr_encoding::Value::Int(FORGED.len() as i64);
+            }
+            "evidence.upload.append" => {
+                *member(payload, "data_base64") =
+                    cbr_encoding::Value::String(cbr_encoding::encode_base64(FORGED));
+                appends += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        appends, 1,
+        "the premise: the finding is appended in one piece"
+    );
+    let edited = looping::store(&data)
+        .execute(
+            "UPDATE subjects SET value = ?1 WHERE kind = 'cbr.loop' AND id = ?2",
+            rusqlite::params![
+                String::from_utf8(cbr_encoding::to_canonical(&record)).expect("utf-8"),
+                id
+            ],
+        )
+        .expect("updates the loop record");
+    assert_eq!(edited, 1, "the loop record was not edited");
+    let sent = bodies(&data).len();
+
+    let _restarted = start(&fixture, &["failed".to_string()]);
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    let record = the_loop(&data);
+    assert_eq!(end_reason(&record), "commit_unconfirmed", "{record:?}");
+    assert!(!committed(&record), "an edited commit says it committed");
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "an edited commit prepared a finding"
+    );
+    assert_eq!(sealed_events(&data, "lfd."), 0);
+    assert_eq!(
+        bodies(&data).len(),
+        sent,
+        "a model was called after the restart"
+    );
+    assert!(
+        loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
+        "the packet carries a finding whose commit was refused"
+    );
+}
+
 #[test]
 fn a_restart_whose_next_turn_fails_reports_no_finding_the_loop_never_derived() {
     // **J4's second clause.** The checkpoint is intact and holds a
@@ -386,5 +488,112 @@ fn cancelling_mid_loop_leaves_a_checkpoint_asks_nothing_more_and_commits_nothing
     assert!(
         artifacts(&data, "lfd.").is_empty(),
         "a cancelled loop sealed a finding"
+    );
+}
+
+#[test]
+fn a_deadline_that_passes_mid_loop_ends_it_asks_nothing_more_and_commits_nothing() {
+    // The clock is the `clock.file` control, so the deadline passes between
+    // two turns and not while one is being asked: turn 1 is committed, the
+    // provider pauses, time moves past the deadline, and the next tick is
+    // the one that must stop the loop. Turn 2 would have finished it.
+    let fixture = looping::fixture(4);
+    let clock = fixture.directory.path().join("clock");
+    looping::set_clock(&clock, "2030-01-01T00:00:00Z");
+    let _provider = looping::start_with_members(
+        &fixture,
+        &looping::script(&[first_turn(), finishing_turn()]),
+        &[AFTER_CHECKPOINT],
+        &format!(r#""clock":{{"file":"{}"}}"#, clock.display()),
+    );
+    let mut arguments = looping::loop_arguments(&fixture, REQUEST, limit_for(12));
+    arguments.extend(["--deadline".to_string(), "2030-01-01T01:00:00Z".to_string()]);
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let submitted = fixture.cbr(&arguments);
+    assert!(
+        submitted.status.success(),
+        "submit: {}",
+        String::from_utf8_lossy(&submitted.stderr)
+    );
+    wait_for(&fixture, REQUEST, AFTER_CHECKPOINT);
+    looping::set_clock(&clock, "2030-01-01T02:00:00Z");
+    looping::release(&fixture, AFTER_CHECKPOINT);
+
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    let data = fixture.data();
+    assert_eq!(
+        bodies_showing(&data, 1).len(),
+        1,
+        "the premise: turn 1 was asked"
+    );
+    assert!(
+        bodies_showing(&data, 2).is_empty(),
+        "a turn was asked after the deadline passed"
+    );
+    let record = the_loop(&data);
+    assert_eq!(end_reason(&record), "deadline_passed", "{record:?}");
+    assert!(
+        !committed(&record),
+        "a loop cut off by its deadline committed"
+    );
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "a loop cut off by its deadline sealed a finding"
+    );
+    assert!(
+        !artifacts(&data, "ckp.").is_empty(),
+        "the loop's checkpoints are gone"
+    );
+    assert!(
+        loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
+        "the packet carries a finding the loop never finished: {settled:?}"
+    );
+}
+
+#[test]
+fn a_commit_whose_deduplication_history_is_gone_ends_unconfirmed_and_is_never_rebuilt() {
+    // **The conformance arm, recorded as a finding and not a control** (m5b
+    // plan §6). `dedupe.advance_on_start`, a conformance test control, makes
+    // the restarted provider forget every command it stored. The loop's
+    // recorded commands then cannot be confirmed: step 5 refuses each with
+    // `dedupe_history_unavailable`, so the loop ends `commit_unconfirmed`
+    // and carries nothing. It is not rebuilt under a new identity, and no
+    // model is asked again. The finding the first run sealed stays sealed,
+    // and no packet carries it.
+    let fixture = killed_at(AFTER_APPLY, &[first_turn(), finishing_turn()]);
+    let data = fixture.data();
+    let applied = artifacts(&data, "lfd.");
+    assert_eq!(applied.len(), 1, "the premise: the commit was applied");
+    let sent = bodies(&data).len();
+
+    let _restarted = looping::start_with_members(
+        &fixture,
+        &["failed".to_string()],
+        &[],
+        r#""dedupe":{"advance_on_start":1}"#,
+    );
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    let record = the_loop(&data);
+    assert_eq!(end_reason(&record), "commit_unconfirmed", "{record:?}");
+    assert!(
+        !committed(&record),
+        "an unconfirmed commit says it committed"
+    );
+    assert_eq!(
+        bodies(&data).len(),
+        sent,
+        "a model was called after the restart"
+    );
+    assert_eq!(
+        artifacts(&data, "lfd."),
+        applied,
+        "the commit was rebuilt: the findings are not the one applied before the kill"
+    );
+    assert_eq!(sealed_events(&data, "lfd."), 1, "one `sealed` event for it");
+    assert!(
+        loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
+        "the packet carries a finding whose commit could not be confirmed"
     );
 }
