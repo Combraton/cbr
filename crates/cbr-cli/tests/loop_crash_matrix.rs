@@ -29,7 +29,9 @@
 //! section (C3 takes the conflict as applied). **J4's second clause** is the
 //! three rows after those: a restart whose next turn fails, a cancellation
 //! and a deadline, each report no finding the loop never derived (M14 for
-//! the first, D1 for the last).
+//! the first, D1 for the last). The row after them is that deadline with a
+//! packet the publication guard refuses: the job ends `packet_invalid`, and
+//! the loop, whose own ending the refused tick dropped, ends with it.
 //!
 //! **The last rows are the conformance arm, a finding and not a control**:
 //! with the deduplication history gone, step 5 cannot answer the recorded
@@ -44,6 +46,7 @@
 mod looping;
 mod serving;
 
+use cbr_encoding::Value;
 use looping::{
     AFTER_ANSWER, AFTER_APPLY, AFTER_CHECKPOINT, BEFORE_APPLY, CHECKPOINT_OBJECT, FIRST, SECOND,
     answer, artifacts, bodies, bodies_showing, charges, committed, end_reason, everything_sealed,
@@ -604,6 +607,96 @@ fn a_deadline_that_passes_mid_loop_ends_it_asks_nothing_more_and_commits_nothing
     assert!(
         loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
         "the packet carries a finding the loop never finished: {settled:?}"
+    );
+}
+
+#[test]
+fn a_loop_whose_job_the_guard_refuses_at_its_deadline_ends_with_the_job() {
+    // **The publication guard meets the loop** (`packet_invalid`, #47).
+    // The deadline tick is the one tick that does both: the loop's step
+    // ends the loop `deadline_passed` before asking anything, and the
+    // deadline then publishes the request with what it has. When the guard
+    // refuses that packet, nothing of the tick is committed, the loop's
+    // ending included, and the job ends `packet_invalid` from what is
+    // stored — where the loop is still running. Nothing will advance a
+    // loop whose job has ended, so it ends with its job, as a cancelled
+    // job's loop does, and commits nothing.
+    //
+    // No compile builds a packet the guard refuses, so the defect is
+    // planted at rest: one of the job's sections, repeated, which the guard
+    // refuses as an id named twice.
+    let fixture = looping::fixture(4);
+    let clock = fixture.directory.path().join("clock");
+    looping::set_clock(&clock, "2030-01-01T00:00:00Z");
+    let at_the_clock = format!(r#""clock":{{"file":"{}"}}"#, clock.display());
+    let provider = looping::start_with_members(
+        &fixture,
+        &looping::script(&[first_turn(), finishing_turn()]),
+        &[AFTER_CHECKPOINT],
+        &at_the_clock,
+    );
+    let mut arguments = looping::loop_arguments(&fixture, REQUEST, limit_for(12));
+    arguments.extend(["--deadline".to_string(), "2030-01-01T01:00:00Z".to_string()]);
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let submitted = fixture.cbr(&arguments);
+    assert!(
+        submitted.status.success(),
+        "submit: {}",
+        String::from_utf8_lossy(&submitted.stderr)
+    );
+    wait_for(&fixture, REQUEST, AFTER_CHECKPOINT);
+    provider.stop();
+
+    let data = fixture.data();
+    assert_eq!(
+        end_reason(&the_loop(&data)),
+        "",
+        "the premise: turn 1 committed and the loop still running"
+    );
+    looping::edit_while_stopped(&data, "context.job", REQUEST, |job| {
+        let Value::Array(sections) = looping::member_at(job, &["sections"]) else {
+            panic!("the job's sections are not a list")
+        };
+        assert!(
+            !sections.is_empty(),
+            "the premise: the job has a section to repeat"
+        );
+        let repeated = sections[0].clone();
+        sections.push(repeated);
+    });
+    looping::set_clock(&clock, "2030-01-01T02:00:00Z");
+    let _restarted = looping::start_with_members(
+        &fixture,
+        &looping::script(&[finishing_turn()]),
+        &[],
+        &at_the_clock,
+    );
+
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "refused", "{settled:?}");
+    assert_eq!(
+        settled.get("reason").and_then(Value::as_str),
+        Some("packet_invalid"),
+        "{settled:?}"
+    );
+    assert!(
+        bodies_showing(&data, 2).is_empty(),
+        "a turn was asked after the deadline passed"
+    );
+    let record = the_loop(&data);
+    assert_eq!(
+        end_reason(&record),
+        "packet_invalid",
+        "a loop whose job has ended is left running: {record:?}"
+    );
+    assert!(!committed(&record), "a loop of a refused job committed");
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "a loop of a refused job sealed a finding"
+    );
+    assert!(
+        !artifacts(&data, "ckp.").is_empty(),
+        "the loop's checkpoints are gone"
     );
 }
 
