@@ -186,6 +186,7 @@ fn run() -> Result<(), String> {
             .clone()
             .or_else(|| args.rotate_credential.then(|| config.principal.clone()));
         if let Some(principal) = issue_for {
+            config.refuse_own_id("--issue-credential", &principal)?;
             let path = credentials::issue(&mut store, &data_dir, &principal)?;
             eprintln!(
                 "cbr-provider: issued a credential for {principal}; handoff file {}",

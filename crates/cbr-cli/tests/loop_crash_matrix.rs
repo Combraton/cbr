@@ -689,12 +689,15 @@ fn a_commit_whose_history_is_gone_before_it_was_applied_ends_unconfirmed_and_is_
     );
 }
 
+/// An edit made at rest to a stored record.
+type Edit = fn(&mut cbr_encoding::Value);
+
 #[test]
 fn with_the_history_gone_a_finding_that_is_not_the_recorded_one_confirms_nothing() {
     // Each edit, made at rest to the finding the commit sealed, leaves it
     // something the loop did not record: then the loop cannot confirm its
     // commit by reading it, ends `commit_unconfirmed` and carries nothing.
-    let edits: [(&str, fn(&mut cbr_encoding::Value)); 4] = [
+    let edits: [(&str, Edit); 4] = [
         ("not sealed", |record| {
             *looping::member_at(record, &["state"]) = cbr_encoding::Value::String("staged".into());
         }),

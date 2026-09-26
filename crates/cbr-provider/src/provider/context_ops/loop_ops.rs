@@ -1022,6 +1022,21 @@ impl Provider {
                 }
             }
             crate::barriers::pause(crate::barriers::LOOP_COMMIT_AFTER_APPLY);
+            // **With the history gone, the loop reads what it recorded.**
+            // Step 5 cannot answer a command whose generation it no longer
+            // holds, and the finding it would have answered for may be
+            // sealed already. A finding sealed exactly as recorded confirms
+            // the commit; anything else confirms nothing, and nothing is
+            // rebuilt either way.
+            let refused = match refused {
+                Some(error)
+                    if error.code == "dedupe_history_unavailable"
+                        && self.finding_sealed_as_recorded(&record)? =>
+                {
+                    None
+                }
+                other => other,
+            };
             match refused {
                 None => {
                     set(&mut record, "committed", Value::Bool(true));
@@ -1056,6 +1071,37 @@ impl Provider {
             self.store.commit_provider_batch(&[write], &[], &now)?;
         }
         Ok(())
+    }
+
+    /// **Whether the finding a loop recorded is sealed as it recorded it**:
+    /// sealed and not purged, under the loop's readable set, produced by
+    /// CBR's own principal, with the recorded digest and size, and those
+    /// bytes on disk. Only then does reading it confirm the commit.
+    fn finding_sealed_as_recorded(&self, record: &Value) -> Result<bool, ProtocolError> {
+        let finding = text(record, &["pending_commit", "finding"]);
+        let Some(prepare) = list(record, &["pending_commit", "commands"]).first() else {
+            return Ok(false);
+        };
+        let recorded = at(prepare, &["envelope", "payload"]);
+        let Some(state) = self
+            .store
+            .subject(&crate::evidence::artifact_key(finding))?
+        else {
+            return Ok(false);
+        };
+        let sealed = parse_record(&state.value)?;
+        let digest = text(recorded, &["digest"]);
+        Ok(text(&sealed, &["state"]) == "sealed"
+            && context::is_null(at(&sealed, &["purge"]))
+            && !context::is_null(at(&sealed, &["readable_under"]))
+            && at(&sealed, &["readable_under"]) == at(record, &["readable_under"])
+            && text(&sealed, &["descriptor", "producer", "principal"]) == self.config.provider_id
+            && text(&sealed, &["descriptor", "digest"]) == digest
+            && at(&sealed, &["descriptor", "size"]) == at(recorded, &["size"])
+            && self
+                .store
+                .read_object(digest)?
+                .is_some_and(|bytes| cbr_encoding::digest_bytes(&bytes) == digest))
     }
 
     /// **Send one of a loop's recorded commands to this provider, as CBR's

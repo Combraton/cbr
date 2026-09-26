@@ -682,7 +682,37 @@ impl Config {
         if config.authority_principals.is_empty() {
             config.authority_principals = vec![config.principal.clone()];
         }
+        let clients = std::iter::once(("principal", &config.principal))
+            .chain(
+                config
+                    .authority_principals
+                    .iter()
+                    .map(|name| ("authority_principals", name)),
+            )
+            .chain(
+                config
+                    .credentials
+                    .iter()
+                    .map(|credential| ("credentials", &credential.principal)),
+            );
+        for (member, name) in clients {
+            config.refuse_own_id(member, name)?;
+        }
         Ok(config)
+    }
+
+    /// **No client principal is this provider's own id.** CBR sends a loop's
+    /// commit as its `provider_id` (m5b), so a client of that name would
+    /// share the loop's command history, and could take one of its
+    /// derivable command ids first.
+    pub fn refuse_own_id(&self, member: &str, name: &str) -> Result<(), String> {
+        if name == self.provider_id {
+            return Err(format!(
+                "`{member}` names {name:?}, which is this provider's own `provider_id`: CBR \
+                 sends its own commands as that principal, so no client may be it"
+            ));
+        }
+        Ok(())
     }
 
     pub fn is_authority(&self, principal: &str) -> bool {

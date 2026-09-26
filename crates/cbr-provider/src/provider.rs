@@ -873,8 +873,13 @@ impl Provider {
                 matched = Some((credential.principal.clone(), credential.revoked));
             }
         }
+        // A credential stored for this provider's own id — issued before
+        // the launch refused one, or written at rest — authenticates nobody:
+        // CBR's own commands are sent as that principal.
         match matched {
-            Some((principal, false)) if presented.starts_with("ccred1.") => {
+            Some((principal, false))
+                if presented.starts_with("ccred1.") && principal != self.config.provider_id =>
+            {
                 self.authenticated = true;
                 self.config.principal = principal.clone();
                 Ok(Value::Object(vec![(
