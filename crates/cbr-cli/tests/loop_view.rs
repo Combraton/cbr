@@ -242,23 +242,74 @@ fn a_checkpoint_or_finding_with_no_readable_set_is_served_to_no_reader() {
     // never had one to lose, so one without it is served to nobody — the
     // provider cannot tell it from one sealed by a defect that left the set
     // off. The owner uploads both by hand, which is the one way a client
-    // can put such a record in the store.
+    // can put such a record in the store. A client can no longer prepare
+    // under these ids (ruling 15), so each is planted as a store written
+    // before the reservation holds it, which is the one way left.
     let fixture = looping::fixture(4);
-    let _running = start(&fixture, &looping::script(&[]));
-    grant_reading(&fixture, "g-everything", &["app", "outside"], Some(CLAIM));
     let bytes = br#"{"format":"cbr-loop-checkpoint/1","working":{}}"#;
     let digest = cbr_encoding::digest_bytes(bytes);
     let mut sealed = Vec::new();
-    for id in ["ckp.by-hand", "lfd.by-hand"] {
-        match looping::upload_as_owner(&fixture, id, bytes) {
-            Ok(()) => sealed.push((id.to_string(), digest.clone())),
-            // Refusing the upload itself keeps the rule too.
-            Err(refused) => assert!(refused.contains("\"error\""), "{refused}"),
-        }
+    for id in ["ckp.by-hand", "lfd.by-hand", "lch.by-hand"] {
+        let running = start(&fixture, &looping::script(&[]));
+        looping::plant_as_an_upload(&fixture, running, id, bytes);
+        sealed.push((id.to_string(), digest.clone()));
     }
-    if !sealed.is_empty() {
-        assert_refused_at_every_door(&fixture, "g-everything", &sealed);
+    let _running = start(&fixture, &looping::script(&[]));
+    grant_reading(&fixture, "g-everything", &["app", "outside"], Some(CLAIM));
+    assert_refused_at_every_door(&fixture, "g-everything", &sealed);
+}
+
+#[test]
+fn a_client_may_not_prepare_an_artifact_under_an_id_a_loop_seals() {
+    // **The owner's ruling (15): `ckp.`, `lfd.` and `lch.` are CBR's own.**
+    // A loop's ids are ones a client can work out, so a client that
+    // prepared under one first could deny the loop its checkpoint or its
+    // finding. `evidence.upload.prepare` under any of them is refused at
+    // step 6, even for the owner, who is an authority, and alike for an id
+    // a loop sealed and one nothing did, so the refusal says nothing about
+    // what exists. An id that only begins like one is still the client's.
+    let fixture = looping::fixture(4);
+    let _running = start(
+        &fixture,
+        &looping::script(&[first_turn(), finishing_turn()]),
+    );
+    submit(&fixture, "owned", limit_for(12));
+    settle(&fixture, "owned");
+    let data = fixture.data();
+    let sealed: Vec<String> = ["ckp.", "lfd.", "lch."]
+        .iter()
+        .map(|prefix| {
+            artifacts(&data, prefix)
+                .first()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_else(|| panic!("the premise: the loop sealed a {prefix} artifact"))
+        })
+        .collect();
+    let never = ["ckp.never", "lfd.never", "lch.never"];
+    let mut refusals = Vec::new();
+    for id in sealed.iter().map(String::as_str).chain(never) {
+        let before = artifacts(&data, id);
+        let refused = looping::upload_as_owner(&fixture, id, b"{}")
+            .expect_err("a client prepared under an id a loop seals");
+        let answered: Value = cbr_encoding::parse(refused.trim().as_bytes()).expect("a frame");
+        let reason = ["error", "data", "details", "reason"]
+            .iter()
+            .try_fold(&answered, |value, name| value.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        refusals.push((error_code(&answered), reason));
+        assert_eq!(artifacts(&data, id), before, "{id} changed");
     }
+    assert!(
+        refusals.iter().all(|refusal| refusal
+            == &(
+                Some("permission_denied".to_string()),
+                Some("out_of_scope".to_string())
+            )),
+        "{refusals:?}"
+    );
+    looping::upload_as_owner(&fixture, "ckpt.by-hand", b"{}")
+        .expect("an id that only begins like a loop's is the client's");
 }
 
 /// The packet a reader outside the loop's view gets for a request about
@@ -442,17 +493,15 @@ fn every_record_a_loop_sealed_is_served_to_no_reader_when_its_readable_set_is_nu
     assert_refused_at_every_door(&fixture, "g-wide", &sealed);
 }
 
-/// The owner's loop, asked for only after the owner uploaded `bytes` under
-/// the checkpoint id `id` — with no readable set, since a client has no
-/// way to give one — and the upload accepted.
+/// The owner's loop, asked for only after the store came to hold an upload
+/// of `bytes` under the checkpoint id `id` — with no readable set, since a
+/// client has no way to give one. A client may no longer prepare under the
+/// id (ruling 15), so it is planted as a store written before that holds it.
 fn loop_after_an_upload(id: &str, bytes: &[u8]) -> (Fixture, Running) {
     let fixture = looping::fixture(4);
-    let running = start(
-        &fixture,
-        &looping::script(&[first_turn(), finishing_turn()]),
-    );
-    looping::upload_as_owner(&fixture, id, bytes)
-        .expect("the premise: a client may upload under a checkpoint's id");
+    let script = looping::script(&[first_turn(), finishing_turn()]);
+    looping::plant_as_an_upload(&fixture, start(&fixture, &script), id, bytes);
+    let running = start(&fixture, &script);
     submit(&fixture, "owned", limit_for(12));
     settle(&fixture, "owned");
     (fixture, running)

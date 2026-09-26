@@ -24,7 +24,8 @@
 //! **CBR's own commands are checked as a client's are**, in the two rows
 //! after it. A recorded commit edited at rest is refused at step 4 and seals
 //! nothing (S4 skips step 4 for them). A finding whose id an upload took
-//! first is refused at step 7, and the loop ends in a typed conflict with no
+//! first — a store written before the owner's ruling (15) reserved the id —
+//! is refused at step 7, and the loop ends in a typed conflict with no
 //! section (C3 takes the conflict as applied). **J4's second clause** is the
 //! three rows after those: a restart whose next turn fails, a cancellation
 //! and a deadline, each report no finding the loop never derived (M14 for
@@ -403,20 +404,19 @@ fn a_recorded_commit_edited_at_rest_is_refused_as_a_clients_would_be_and_seals_n
 fn a_finding_whose_id_an_upload_took_first_ends_the_loop_in_a_typed_conflict_and_carries_nothing() {
     // **The typed conflict, with no mutant.** A finding's id is its loop's,
     // hashed, and a loop's is its job's and item's, so a client can work it
-    // out and upload under it first. The commit is prepared at revision 0,
-    // so its prepare is refused at step 7, the loop ends `commit_conflict`,
-    // and the packet carries nothing: the other upload is never taken for
-    // the loop's finding.
+    // out. It may not prepare under it (the owner's ruling 15), but a store
+    // written before the reservation can hold such an upload, planted here.
+    // The commit is prepared at revision 0, so its prepare is refused at
+    // step 7, the loop ends `commit_conflict`, and the packet carries
+    // nothing: the other upload is never taken for the loop's finding.
     let fixture = looping::fixture(4);
-    let _provider = start(
-        &fixture,
-        &looping::script(&[first_turn(), finishing_turn()]),
-    );
+    let script = looping::script(&[first_turn(), finishing_turn()]);
     let loop_id = format!("loop.{REQUEST}.{}", looping::ITEM);
     let digest = cbr_encoding::digest_bytes(loop_id.as_bytes());
     let finding = format!("lfd.{}", digest.trim_start_matches("sha256:"));
     const TAKEN: &[u8] = br#"{"taken":"first, by another upload"}"#;
-    looping::upload_as_owner(&fixture, &finding, TAKEN).expect("the owner's upload");
+    looping::plant_as_an_upload(&fixture, start(&fixture, &script), &finding, TAKEN);
+    let _provider = start(&fixture, &script);
     submit(&fixture, REQUEST, limit_for(12));
     let settled = settle(&fixture, REQUEST);
     assert_eq!(state(&settled), "ready", "{settled:?}");

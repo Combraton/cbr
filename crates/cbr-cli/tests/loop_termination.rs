@@ -348,3 +348,41 @@ fn as_many_findings_as_the_bound_are_kept_and_one_more_is_a_typed_outcome() {
     let (refused, _running) = answering_always(answer(&findings(most + 1), true), "more");
     assert_refused_whole(&refused, "more", "COUNTED-FINDING-");
 }
+
+#[test]
+fn a_launch_that_counts_before_every_call_asks_the_loops_turns_as_serving_does() {
+    // **The loop never runs under `Counting::Always`.** Its guard before
+    // each turn is `question_worst`, which bounds a question only under the
+    // counting serving uses: under `Always` the count comes first and is
+    // not capped by the body. The `model.fake` control can still say
+    // `always`, so a turn is asked with serving's counting whatever the
+    // launch says, and makes no count here where every other question does.
+    let fixture = fixture(4);
+    let _running = looping::start_counting_always(
+        &fixture,
+        &looping::script(&[looping::first_turn(), looping::finishing_turn()]),
+    );
+    submit(&fixture, "always", limit_for(12));
+    let settled = settle(&fixture, "always");
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+
+    let data = fixture.data();
+    assert!(
+        looping::charges(&data)
+            .iter()
+            .any(|(request, _, _)| request.ends_with(".count")),
+        "the premise: this launch counts the questions before the loop"
+    );
+    for k in 1..=2 {
+        assert_eq!(
+            looping::bodies_showing(&data, k).len(),
+            1,
+            "turn {k} was sent more than once: a count went out before it"
+        );
+    }
+    assert_eq!(end_reason(&the_loop(&data)), "loop_finished");
+    assert!(
+        looping::committed(&the_loop(&data)),
+        "the loop did not commit"
+    );
+}

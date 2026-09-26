@@ -6,11 +6,8 @@
 //! * **What the loop can cost**, computed from real request bodies at every
 //!   bound rather than typed, against the per-request and per-job ceilings,
 //!   and pinned so that a document cannot drift from it ([m5 READINESS §8]).
-//!   A question's worst case is **every attempt it may make, each counted
-//!   before it is sent**: `Runtime::call` counts whenever the local bound
-//!   refuses on a figure a tighter one could admit, and it does so for a
-//!   repair exactly as for a first attempt. So discovery's published flow is
-//!   checked again here under the same rule.
+//!   A question's worst case is its first send and its widest repair, the
+//!   convention every question on the serving path is priced by.
 //! * **The checkpoint**: what its digest covers, what a turn is shown, what
 //!   the runtime fills and the model cannot, and that it holds no repository
 //!   text.
@@ -22,12 +19,11 @@
 use cbr_encoding::Value;
 
 use super::*;
-use crate::budget::{PER_JOB_TOKENS, PER_REQUEST_TOKENS, SAFETY_MARGIN_TOKENS, input_bound};
+use crate::budget::{PER_JOB_TOKENS, PER_REQUEST_TOKENS};
 use crate::context::{at, object, string, text};
-use crate::model::REPAIRS;
-use crate::selection::{Candidate, KIND_SPAN};
+use crate::model::{REPAIRS, over_every_dialect, question_worst, repaired, send_worst};
 use crate::wire::Dialect;
-use crate::wire::request::{Message, Role};
+use crate::wire::response::REPAIRABLE;
 
 // ---- bodies at their bounds ---------------------------------------------------------
 
@@ -108,10 +104,10 @@ fn at_the_bound() -> Working {
 }
 
 /// A turn at every bound: the widest working state and a whole chunk of the
-/// widest repository text.
-fn turn_at_the_bound() -> Request {
+/// widest repository text, asked of the model with the longest name.
+pub(crate) fn widest_turn() -> Request {
     turn(
-        "MiniMax-M3",
+        crate::discovery::tests::longest_model(),
         &task(),
         &at_the_bound(),
         &widest(LOOP_READ_BYTES),
@@ -141,132 +137,60 @@ fn assert_carries_the_bound(body: &Request) {
 }
 
 // ---- what one question can cost -------------------------------------------------------
+//
+// **Priced as every question on the serving path is** (m4 READINESS §3): a
+// send is what admission reserves for it, `model::send_worst`; a question is
+// its first send and its widest repair, `model::question_worst`; and a
+// published figure is the most over every dialect a launch can configure,
+// `model::over_every_dialect`. A turn is asked under
+// `model::SERVING_COUNTING` whatever the launch's control says
+// (`provider::Serving::ask_serving`), which is what lets its body alone
+// bound it.
 
-/// What one send reserves at admission: its input at a byte a token, the
-/// generation it binds, and the margin.
-fn sent(body: &Request) -> u64 {
-    input_bound(
-        &body.serialize(Dialect::Responses),
-        body.framed_messages(Dialect::Responses),
-    )
-    .saturating_add(body.generation)
-    .saturating_add(SAFETY_MARGIN_TOKENS)
+/// The most one turn at every bound can hold, over every dialect.
+fn turn_worst() -> u64 {
+    let body = widest_turn();
+    over_every_dialect(|dialect| question_worst(&body, dialect))
 }
 
-/// What a count before that send charges: its own input, and no
-/// generation, because a count generates nothing.
-fn counted(body: &Request) -> u64 {
-    body.serialize_count(Dialect::Responses).map_or(0, |count| {
-        input_bound(&count, body.framed_messages(Dialect::Responses))
-    })
-}
-
-/// The more expensive of the two repairs `Runtime::ask` can make: CBR's
-/// repair sentence appended, or, after a truncation, the generation
-/// widened.
-fn repaired(body: &Request) -> Request {
-    let mut again = body.clone();
-    again.messages.push(Message {
-        role: Role::User,
-        text: crate::wire::request::repair_instruction(&body.want).to_string(),
-    });
-    let mut wider = body.clone();
-    wider.generation = crate::wire::request::widened(body.generation);
-    if counted(&again) + sent(&again) >= counted(&wider) + sent(&wider) {
-        again
-    } else {
-        wider
-    }
-}
-
-/// **The worst one question can cost**: its first attempt and each of its
-/// [`REPAIRS`] repairs, every one counted and then sent.
-fn question_worst(body: &Request) -> u64 {
-    let mut attempt = body.clone();
-    let mut total = 0;
-    for made in 0..=REPAIRS {
-        total += counted(&attempt) + sent(&attempt);
-        if made < REPAIRS {
-            attempt = repaired(&attempt);
-        }
-    }
-    total
-}
-
-/// The sends one question may make: a count and a completion per attempt.
-fn sends_per_question() -> u64 {
-    2 * (1 + u64::from(REPAIRS))
-}
-
-// Discovery's own bodies at their bounds, as `discovery::tests` builds them.
-
-fn span_at_the_bound(n: usize) -> Candidate {
-    Candidate {
-        id: format!("d{n}"),
-        kind: KIND_SPAN,
-        path: "a/path/that/is/longer/than/most/paths/are.rs".to_string(),
-        start_line: 1,
-        end_line: 20,
-        text: "x".repeat(cbr_memory::retrieval::Bounds::default().span_bytes),
-    }
-}
-
-fn discovery_worst() -> u64 {
-    let seen: Vec<Candidate> = (1..=crate::discovery::SEEN)
-        .map(span_at_the_bound)
-        .collect();
-    let offered: Vec<Candidate> = (1..=crate::discovery::CANDIDATES)
-        .map(span_at_the_bound)
-        .collect();
-    let terms = vec!["x".repeat(crate::discovery::MAX_TERM_BYTES); crate::discovery::MAX_TERMS];
-    question_worst(&crate::discovery::propose("MiniMax-M3", &task(), &seen))
-        + question_worst(&crate::discovery::choose(
-            "MiniMax-M3",
-            &task(),
-            &terms,
-            &offered,
-        ))
-}
-
-/// **One item's selection question**, which a loop request asks before
-/// discovery and before its loop: the eight ranked spans `select_source`
-/// asks for, each as long as retrieval hands back, and a selector at the
-/// protocol's 512 characters.
-fn selection_worst() -> u64 {
-    let candidates: Vec<Candidate> = (1..=8)
-        .map(|n| Candidate {
-            id: format!("c{n}"),
-            ..span_at_the_bound(n)
-        })
-        .collect();
-    question_worst(&crate::selection::ask(
-        "MiniMax-M3",
-        &task(),
-        &"x".repeat(512),
-        &candidates,
-    ))
+/// **What the loop has to fit in**: the per-job ceiling less discovery's
+/// published flow and one item's selection question at its bound, both
+/// computed where they are pinned. A loop request asks at least one item,
+/// its loop's own, and runs discovery before its first turn, all charged to
+/// its own job.
+fn room() -> u64 {
+    PER_JOB_TOKENS
+        - crate::discovery::tests::PUBLISHED_FLOW
+        - crate::selection::tests::PUBLISHED_SELECTION_QUESTION
 }
 
 /// The figures READINESS §8 publishes, so that a document cannot drift
 /// from the arithmetic it quotes: one turn at every bound, the loop's
 /// [`LOOP_MAX_TURNS`] of them, and what discovery and one selection leave
 /// of the per-job ceiling for it.
-const PUBLISHED_TURN: u64 = 86_544;
-const PUBLISHED_LOOP: u64 = 346_176;
-const PUBLISHED_ROOM: u64 = 352_981;
+const PUBLISHED_TURN: u64 = 51_620;
+const PUBLISHED_LOOP: u64 = 309_720;
+const PUBLISHED_ROOM: u64 = 313_619;
 
 #[test]
 fn a_turn_at_every_bound_fits_under_the_per_request_ceiling_however_it_is_repaired() {
-    let body = turn_at_the_bound();
+    let body = widest_turn();
     assert_carries_the_bound(&body);
     // **The per-request ceiling is on each send**, and a repair sends a
     // larger body than the first attempt did.
-    let first = sent(&body);
-    let again = sent(&repaired(&body));
-    assert!(
-        first.max(again) < PER_REQUEST_TOKENS,
-        "a turn can be refused by its own request ceiling: {first}, then {again} repaired"
-    );
+    for dialect in Dialect::ALL {
+        let mut sends = vec![("the first send", send_worst(&body, dialect))];
+        for unusable in REPAIRABLE {
+            sends.push(("a repair", send_worst(&repaired(&body, unusable), dialect)));
+        }
+        for (which, send) in sends {
+            assert!(
+                send < PER_REQUEST_TOKENS,
+                "{dialect:?}: {which} of a turn is {send}, and its request ceiling is \
+                 {PER_REQUEST_TOKENS}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -275,28 +199,32 @@ fn the_loops_worst_case_fits_beside_discovery_and_one_selection_under_the_job_ce
     // asks one item, runs discovery and then loops must not be refused by
     // its job's ceiling at its last turn. The job-ceiling check before each
     // turn is a guard, not the plan.
-    let body = turn_at_the_bound();
-    assert_carries_the_bound(&body);
-    let whole = LOOP_MAX_TURNS * question_worst(&body);
-    let beside = discovery_worst() + selection_worst();
+    let whole = LOOP_MAX_TURNS * turn_worst();
     assert!(
-        whole + beside <= PER_JOB_TOKENS,
-        "{LOOP_MAX_TURNS} turns cost {whole}, beside discovery and one selection's {beside}: \
-         {} over the job's {PER_JOB_TOKENS}",
-        (whole + beside).saturating_sub(PER_JOB_TOKENS)
+        whole <= room(),
+        "{LOOP_MAX_TURNS} turns cost {whole}, and discovery and one selection leave {}",
+        room()
+    );
+}
+
+#[test]
+fn the_turn_limit_is_the_most_turns_that_fit_in_the_room() {
+    // **The owner kept the per-job ceiling for v0.1, so a loop gets what
+    // fits**: one more turn, even at today's body, would not.
+    let turn = turn_worst();
+    assert!(
+        (LOOP_MAX_TURNS + 1) * turn > room(),
+        "{} turns of {turn} would still fit in {}",
+        LOOP_MAX_TURNS + 1,
+        room()
     );
 }
 
 #[test]
 fn the_published_loop_figures_are_what_the_bodies_cost() {
-    let body = turn_at_the_bound();
-    assert_carries_the_bound(&body);
-    let turn = question_worst(&body);
-    let room = PER_JOB_TOKENS
-        .saturating_sub(discovery_worst())
-        .saturating_sub(selection_worst());
+    let turn = turn_worst();
     assert_eq!(
-        (turn, LOOP_MAX_TURNS * turn, room),
+        (turn, LOOP_MAX_TURNS * turn, room()),
         (PUBLISHED_TURN, PUBLISHED_LOOP, PUBLISHED_ROOM),
         "READINESS §8's loop figures are not what these bodies cost"
     );
@@ -304,10 +232,13 @@ fn the_published_loop_figures_are_what_the_bodies_cost() {
 
 #[test]
 fn the_call_limit_is_the_turn_limit_times_every_send_a_question_may_make() {
-    // A question may make `1 + REPAIRS` attempts and count before each, so
-    // a limit that counts a count once is a limit a loop can pass without
-    // breaking any rule.
-    assert_eq!(LOOP_MAX_CALLS, LOOP_MAX_TURNS * sends_per_question());
+    // A question is `1 + REPAIRS` attempts, and each may be a count and a
+    // completion, so a limit that counted a count once would be one a loop
+    // could pass without breaking any rule.
+    assert_eq!(
+        LOOP_MAX_CALLS,
+        LOOP_MAX_TURNS * 2 * (1 + u64::from(REPAIRS))
+    );
 }
 
 // ---- the plan -------------------------------------------------------------------------

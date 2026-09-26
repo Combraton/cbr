@@ -2195,6 +2195,7 @@ fn widest_bodies() -> Vec<(&'static str, Request)> {
         ("choose", crate::discovery::tests::widest_choose()),
         ("selection", crate::selection::tests::widest_selection()),
         ("part", crate::projection::tests::widest_part()),
+        ("turn", crate::investigation::tests::widest_turn()),
     ]
 }
 

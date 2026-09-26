@@ -1098,4 +1098,4 @@ pub fn number(record: &Value, name: &str) -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

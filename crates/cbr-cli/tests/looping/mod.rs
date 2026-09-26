@@ -335,6 +335,19 @@ pub fn start_with(fixture: &Fixture, answers: &[String], barriers: &[&str], usag
     fixture.start_configured(&members(fixture, answers, barriers, usage))
 }
 
+/// **Start one whose fake counts before every call**, as the `model.fake`
+/// control's `counting: always` makes it: the launch the model crash matrix
+/// reaches the count's boundaries with, and one no serving launch is.
+pub fn start_counting_always(fixture: &Fixture, answers: &[String]) -> Running {
+    let members = members(fixture, answers, &[], 5000);
+    let always = members.replace(
+        r#""counting":"when_it_could_admit""#,
+        r#""counting":"always""#,
+    );
+    assert_ne!(always, members, "the launch names no counting to change");
+    fixture.start_configured(&always)
+}
+
 /// The same, with more launch members after the loop's: a conformance test
 /// control such as `clock` or `dedupe`, written as JSON members.
 pub fn start_with_members(
@@ -1018,6 +1031,26 @@ pub fn upload_as_owner(fixture: &Fixture, id: &str, bytes: &[u8]) -> Result<(), 
 }
 
 // ---- a store edited while its provider is stopped ---------------------------------------------
+
+/// **An upload under an id a loop seals, as a store written before the ids
+/// were reserved holds one.** The owner's ruling (15) reserves `ckp.`,
+/// `lfd.` and `lch.` for CBR's own principal, so a client's
+/// `evidence.upload.prepare` under one is refused. What a loop does when
+/// its store holds one anyway is still the loop's to get right: the owner
+/// uploads `bytes` under a stand-in id while `running` serves, and once it
+/// has stopped the row is renamed to `id`. The caller starts it again.
+pub fn plant_as_an_upload(fixture: &Fixture, running: Running, id: &str, bytes: &[u8]) {
+    let stand_in = format!("planted.{}", id.replace('.', "-"));
+    upload_as_owner(fixture, &stand_in, bytes).expect("the owner's upload under a stand-in id");
+    running.stop();
+    let renamed = store(&fixture.data())
+        .execute(
+            "UPDATE subjects SET id = ?1 WHERE kind = 'evidence.artifact' AND id = ?2",
+            rusqlite::params![id, stand_in],
+        )
+        .expect("renames the row");
+    assert_eq!(renamed, 1, "{stand_in} was not renamed to {id}");
+}
 
 /// **Purge `id` as `evidence.purge` would, written while the provider is
 /// stopped**, as `derivation_replay` writes a store: the record marked
