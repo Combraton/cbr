@@ -722,9 +722,6 @@ pub fn repaired(
 /// **What admission reserves for one send of `body`** on the local bound:
 /// [`budget::reservation`] of the body as serialized, over the messages the
 /// provider frames, the instruction among them.
-// Called by the arithmetic's tests, and by m5b's loop once it lands; no
-// serving path needs the figure before then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn send_worst(body: &wire::request::Request, dialect: Dialect) -> u64 {
     budget::reservation(
         &body.serialize(dialect),
@@ -769,9 +766,6 @@ pub fn send_worst(body: &wire::request::Request, dialect: Dialect) -> u64 {
 /// **Under [`Counting::Always`] nothing derived from the body bounds a
 /// question.** The count comes first and is floored but not capped, so a
 /// count above the local bound reserves above it.
-// Called by the arithmetic's tests, and by m5b's loop once it lands; no
-// serving path needs the figure before then.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn question_worst(body: &wire::request::Request, dialect: Dialect) -> u64 {
     fn worst(body: &wire::request::Request, dialect: Dialect, repairs: u32) -> u64 {
         let send = send_worst(body, dialect);

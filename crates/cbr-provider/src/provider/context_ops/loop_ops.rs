@@ -742,10 +742,14 @@ impl Provider {
         } else {
             let key = format!("model:{job_id}:{request}:loop:{id}:turn:{k}:{context_digest}");
             // **The job's ceiling, checked against this turn's worst case
-            // before it is asked**, so the ledger never refuses a turn the
-            // loop asked: the loop stops first and says why. A turn already
-            // in flight was checked when it started, and its own
-            // reservation now counts against the job.
+            // before it is asked**, so the loop stops first and says why
+            // rather than have the ledger refuse the turn. That holds while
+            // nothing else reserves on the job between this check and the
+            // turn's admission; the ledger still enforces the ceiling if
+            // something does. The turn is asked under serving's counting
+            // (`Serving::ask_serving`), the only counting `question_worst`
+            // bounds. A turn already in flight was checked when it started,
+            // and its own reservation now counts against the job.
             if !self.work.holds(&key) {
                 let ledger = crate::budget::Ledger::new(self.store.connection());
                 let job_spend = ledger
@@ -774,7 +778,7 @@ impl Provider {
                 move || {
                     let beside = beside.map_err(|_| "store_unavailable")?;
                     let started = std::time::Instant::now();
-                    let outcome = serving.ask(&beside, &now, &job, &request, &body);
+                    let outcome = serving.ask_serving(&beside, &now, &job, &request, &body);
                     let latency_ms =
                         u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                     let (answer, cost) = crate::derivation::taken(outcome, |reply| {

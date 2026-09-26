@@ -590,6 +590,42 @@ impl Serving {
         request: &str,
         body: &crate::wire::request::Request,
     ) -> crate::model::Outcome {
+        self.ask_counting(connection, now, job, request, body, self.counting)
+    }
+
+    /// One question **asked as serving asks it**, under
+    /// [`crate::model::SERVING_COUNTING`] whatever this launch's control
+    /// says. A loop's turns are asked here and never under
+    /// `Counting::Always`: the loop's check before each turn is
+    /// [`crate::model::question_worst`], which bounds a question only under
+    /// serving's counting, and the `model.fake` control can say `always`.
+    pub fn ask_serving(
+        &self,
+        connection: &rusqlite::Connection,
+        now: &str,
+        job: &str,
+        request: &str,
+        body: &crate::wire::request::Request,
+    ) -> crate::model::Outcome {
+        self.ask_counting(
+            connection,
+            now,
+            job,
+            request,
+            body,
+            crate::model::SERVING_COUNTING,
+        )
+    }
+
+    fn ask_counting(
+        &self,
+        connection: &rusqlite::Connection,
+        now: &str,
+        job: &str,
+        request: &str,
+        body: &crate::wire::request::Request,
+        counting: crate::model::Counting,
+    ) -> crate::model::Outcome {
         let live;
         let scrubber;
         let transport: &dyn crate::model::Transport = match &self.wire {
@@ -641,7 +677,7 @@ impl Serving {
                 request,
                 dialect: self.dialect,
                 body,
-                counting: self.counting,
+                counting,
             },
             &|name| crate::barriers::pause(name),
         )

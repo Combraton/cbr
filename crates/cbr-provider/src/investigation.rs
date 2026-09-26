@@ -159,6 +159,18 @@ pub const CHUNK_PREFIX: &str = "lch.";
 /// its id says nothing more than that.
 pub const LOOP_ANCHOR: &str = "context_loop";
 
+/// **The ids a loop seals are CBR's own** (the owner's ruling 15): a
+/// checkpoint's, a finding's and a chunk's. A loop's ids are ones a client
+/// can work out, so a client that prepared under one first could deny a
+/// loop its checkpoint or its finding; `evidence.upload.prepare` under one,
+/// and every other upload operation, is refused at step 6 to every
+/// principal but CBR's own.
+pub fn reserved(id: &str) -> bool {
+    [CHECKPOINT_PREFIX, FINDING_PREFIX, CHUNK_PREFIX]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+}
+
 /// Whether an artifact is one a loop seals: by its id, a checkpoint, a
 /// finding or a chunk a turn read; by the loop its descriptor names, a
 /// turn's record. **Each is sealed with its readable set from its first
@@ -166,9 +178,7 @@ pub const LOOP_ANCHOR: &str = "context_loop";
 /// that names no loop may be one sealed before m4d, which had no set, and
 /// is read as it was.
 pub fn sealed_by_a_loop(id: &str, record: &Value) -> bool {
-    [CHECKPOINT_PREFIX, FINDING_PREFIX, CHUNK_PREFIX]
-        .iter()
-        .any(|prefix| id.starts_with(prefix))
+    reserved(id)
         || list(record, &["descriptor", "capture", "anchors"])
             .iter()
             .any(|anchor| text(anchor, &["kind"]) == LOOP_ANCHOR)
@@ -177,19 +187,20 @@ pub fn sealed_by_a_loop(id: &str, record: &Value) -> bool {
 // ---- the bounds ---------------------------------------------------------------
 //
 // **Each is sized by the arithmetic in `tests.rs`**, computed from a turn's
-// body at every bound, with every attempt a question may make counted
-// before it is sent: 4 turns cost at most `PUBLISHED_LOOP`, which fits in
-// what discovery and one item's selection leave of the per-job ceiling
-// ([m5 READINESS §8]). The journeys in `cbr-cli` read these from this
-// file's text, so each is a literal, or two joined by `*` or `<<`.
+// body at every bound and priced as every serving question is — its first
+// send and its widest repair, the most over every dialect: the turn limit is
+// the most turns that fit in what discovery's flow and one item's selection
+// question leave of the per-job ceiling ([m5 READINESS §8]). The journeys in
+// `cbr-cli` read these from this file's text, so each is a literal, or two
+// joined by `*` or `<<`.
 
 /// Turns a loop may take.
-pub const LOOP_MAX_TURNS: u64 = 4;
+pub const LOOP_MAX_TURNS: u64 = 6;
 /// The fewest turns worth starting: a limit that leaves fewer starts no
 /// loop. One turn is one question, which is not a loop.
 pub const LOOP_FLOOR_TURNS: u64 = 2;
 /// Bytes of the item's file one turn reads, in whole lines.
-pub const LOOP_READ_BYTES: usize = 1024;
+pub const LOOP_READ_BYTES: usize = 896;
 /// Bytes a sealed checkpoint may take, at every bound below.
 pub const CHECKPOINT_BYTES: usize = 1 << 16;
 /// Bytes of one finding's statement, as the model wrote it.
@@ -205,9 +216,9 @@ pub const MAX_UNRESOLVED: usize = 2;
 /// unchanged before the loop ends as `loop_no_progress`.
 pub const STALL_TURNS: u64 = 2;
 /// Calls the loop may make, **derived from its turns**: each turn is one
-/// question, and a question makes `1 + REPAIRS` attempts, each of which may
-/// be counted before it is sent. A limit that counted a count once would be
-/// one a loop could pass without breaking any rule.
+/// question, a question makes `1 + REPAIRS` attempts, and an attempt may be
+/// a count and a completion. A limit that counted a count once would be one
+/// a loop could pass without breaking any rule.
 ///
 /// **Enforced by the turn limit**, through the runtime's own bound on the
 /// attempts of one question, and published so a document cannot drift from
