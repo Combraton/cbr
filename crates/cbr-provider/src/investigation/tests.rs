@@ -584,6 +584,60 @@ fn accounting_is_neither_digested_nor_shown_and_is_sealed() {
 }
 
 #[test]
+fn a_pin_is_its_items_repository_and_tree_and_binds_the_whole_basis() {
+    // **Pinned, so the rest of the basis is not lost**: two jobs whose bases
+    // differ only in a repository the loop does not read pin two states,
+    // and so two checkpoints, though a turn is shown neither.
+    let repository = |id: &str, tree: char| {
+        object(vec![
+            ("id", string(id)),
+            ("tree", string(&tree.to_string().repeat(40))),
+            ("workspace", string("clean")),
+            ("dirty", Value::Null),
+        ])
+    };
+    let wider = object(vec![
+        (
+            "repositories",
+            Value::Array(vec![repository("app", 'a'), repository("other", 'c')]),
+        ),
+        ("completeness", string("complete")),
+    ]);
+    let narrow = pinned(&one_repository('a'), "app");
+    let wide = pinned(&wider, "app");
+    assert_eq!(
+        (narrow.repository.as_str(), narrow.tree.as_str()),
+        ("app", "a".repeat(40).as_str()),
+        "the pin is not the item's repository at its tree"
+    );
+    assert_eq!(
+        (&wide.repository, &wide.tree),
+        (&narrow.repository, &narrow.tree)
+    );
+    assert_eq!(
+        narrow.digest,
+        cbr_encoding::digest_canonical(&one_repository('a')),
+        "the pin does not digest the basis it was taken from"
+    );
+    assert_ne!(narrow.digest, wide.digest, "a wider basis pinned the same");
+    let checkpoint = |basis: Basis| {
+        Checkpoint {
+            working: Working {
+                basis,
+                ..small_working()
+            },
+            accounting: accounting("2026-09-26T00:00:00Z", 1),
+        }
+        .id()
+    };
+    assert_ne!(
+        checkpoint(narrow),
+        checkpoint(wide),
+        "one checkpoint for two bases"
+    );
+}
+
+#[test]
 fn a_turn_is_the_same_body_whatever_basis_its_job_has() {
     // **What a turn costs cannot depend on the job's basis**, which the
     // protocol lets run to 64 repositories of 128-character ids and trees:
