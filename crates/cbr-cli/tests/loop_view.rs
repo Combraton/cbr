@@ -243,7 +243,7 @@ fn a_checkpoint_or_finding_with_no_readable_set_is_served_to_no_reader() {
     // provider cannot tell it from one sealed by a defect that left the set
     // off. The owner uploads both by hand, which is the one way a client
     // can put such a record in the store. A client can no longer prepare
-    // under these ids (ruling 15), so each is planted as a store written
+    // under these ids (decision 15), so each is planted as a store written
     // before the reservation holds it, which is the one way left.
     let fixture = looping::fixture(4);
     let bytes = br#"{"format":"cbr-loop-checkpoint/1","working":{}}"#;
@@ -261,7 +261,7 @@ fn a_checkpoint_or_finding_with_no_readable_set_is_served_to_no_reader() {
 
 #[test]
 fn a_client_may_not_prepare_an_artifact_under_an_id_a_loop_seals() {
-    // **The owner's ruling (15): `ckp.`, `lfd.` and `lch.` are CBR's own.**
+    // **The owner's decision 15: `ckp.`, `lfd.` and `lch.` are CBR's own.**
     // A loop's ids are ones a client can work out, so a client that
     // prepared under one first could deny the loop its checkpoint or its
     // finding. `evidence.upload.prepare` under any of them is refused at
@@ -496,7 +496,7 @@ fn every_record_a_loop_sealed_is_served_to_no_reader_when_its_readable_set_is_nu
 /// The owner's loop, asked for only after the store came to hold an upload
 /// of `bytes` under the checkpoint id `id` — with no readable set, since a
 /// client has no way to give one. A client may no longer prepare under the
-/// id (ruling 15), so it is planted as a store written before that holds it.
+/// id (decision 15), so it is planted as a store written before that holds it.
 fn loop_after_an_upload(id: &str, bytes: &[u8]) -> (Fixture, Running) {
     let fixture = looping::fixture(4);
     let script = looping::script(&[first_turn(), finishing_turn()]);

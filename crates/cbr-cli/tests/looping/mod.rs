@@ -12,8 +12,8 @@
 //! the loop adapts a line rather than every test:
 //!
 //! * how a loop starts: `cbr context … --loop f=investigate`, which sends the
-//!   `cbr/loop` extension and lists it in `requires` — **pending the owner's
-//!   ruling (A)**;
+//!   loop's extension and lists it in `requires`, as the owner decided
+//!   (decision 8);
 //! * the barriers, [`AFTER_ANSWER`] to [`AFTER_APPLY`];
 //! * a turn's selector, `loop/1:<item>:turn:<k>`, and the chunk ids a turn
 //!   offers, `r1`, `r2`, … for the chunks read so far;
@@ -1033,7 +1033,7 @@ pub fn upload_as_owner(fixture: &Fixture, id: &str, bytes: &[u8]) -> Result<(), 
 // ---- a store edited while its provider is stopped ---------------------------------------------
 
 /// **An upload under an id a loop seals, as a store written before the ids
-/// were reserved holds one.** The owner's ruling (15) reserves `ckp.`,
+/// were reserved holds one.** The owner's decision 15 reserves `ckp.`,
 /// `lfd.` and `lch.` for CBR's own principal, so a client's
 /// `evidence.upload.prepare` under one is refused. What a loop does when
 /// its store holds one anyway is still the loop's to get right: the owner

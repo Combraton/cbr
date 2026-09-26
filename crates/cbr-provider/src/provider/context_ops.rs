@@ -3155,8 +3155,7 @@ impl Provider {
         context::check_submit_payload(&command.payload)?;
         // **The loop a request asks for** (m5b), its shape checked with the
         // rest of step 2. Only a `requires`d extension is read: one the
-        // command did not require is not part of its identity. How a loop
-        // starts is pending the owner's ruling (A).
+        // command did not require is not part of its identity.
         let looped = if command
             .requires
             .iter()

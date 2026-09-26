@@ -518,10 +518,10 @@ pub struct Provider {
     ///
     /// The commit is admitted as a client's command is — its digest checked
     /// (step 4), deduplicated (step 5), its preconditions checked (step 7) —
-    /// under CBR's own principal. **Step 6 is the owner's ruling (D), and
-    /// pending**: the recommended option, built here, admits it within the
-    /// job's resolved view and readable evidence with no grant minted, so
-    /// step 6 is not run for it. The artifact it prepares is sealed under
+    /// under CBR's own principal. **Step 6, as the owner decided on
+    /// 2026-09-26 (decision 10)**: it is admitted within the job's resolved
+    /// view and readable evidence with no grant minted, so step 6 is not run
+    /// for it. The artifact it prepares is sealed under
     /// this readable set.
     acting_for_loop: Option<Value>,
 }
@@ -2468,9 +2468,9 @@ impl Provider {
         for entry in requires {
             let understood = if entry.contains('/') {
                 // An extension key. **This build understands exactly one**:
-                // `cbr/loop` on a context request, which starts a loop (m5b),
-                // and only in a launch with a model to run one — pending the
-                // owner's ruling (A) on how a loop starts. Any other key, or
+                // the loop's, on a context request, which starts a loop
+                // (m5b, decision 8), and only in a launch with a model to run
+                // one. Any other key, or
                 // this one anywhere else, is a refusal rather than a silent
                 // acceptance.
                 entry == crate::investigation::EXTENSION
@@ -3007,8 +3007,8 @@ impl Provider {
         // unauthorised principal cannot tell an existing subject from an
         // absent one, because the first lookup is step 7's preconditions.
         // **CBR's own loop commit is admitted within the job's resolved view
-        // and readable evidence, with no grant minted** — pending the owner's
-        // ruling (D). Every other step runs for it as for a client.
+        // and readable evidence, with no grant minted**, as the owner decided
+        // (decision 10). Every other step runs for it as for a client.
         let in_force = match step6 {
             _ if self.acting_for_loop.is_some() => None,
             Step6::Rights(needs) => self.authorize(command.grant.as_deref(), &needs)?,
@@ -3409,9 +3409,9 @@ mod tests {
 
     // ---- the loop's extension (m5b) -------------------------------------
 
-    /// **Pending the owner's ruling (A)**: a request starts a loop with the
-    /// `cbr/loop` extension, required, so a provider that cannot run one
-    /// refuses the request rather than preparing it without one.
+    /// **Decision 8**: a request starts a loop with the loop's extension,
+    /// required, so a provider that cannot run one refuses the request
+    /// rather than preparing it without one.
     #[test]
     fn the_loop_extension_is_understood_only_on_a_context_request_of_a_launch_with_a_model() {
         let directory = tempfile::tempdir().expect("temp dir");

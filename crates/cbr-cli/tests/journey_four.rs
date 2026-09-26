@@ -8,8 +8,8 @@
 //! 1. a provider is launched with the loop's `loop.commit.after_apply`
 //!    barrier enabled;
 //! 2. `cbr context r --want f=source:subject.txt --investigation 12 --loop
-//!    f=investigate` asks for a loop over one file (how a loop starts is
-//!    pending the owner's ruling);
+//!    f=investigate` asks for a loop over one file, through the loop's
+//!    required extension;
 //! 3. `cbr request r` says it is preparing; the loop reads two chunks,
 //!    finds, and commits its finding; at the barrier, after the commit and
 //!    before the loop is told, the provider is killed with `SIGKILL` and
@@ -24,8 +24,8 @@
 //! `sealed` event for it, one charge a turn and no call after the restart,
 //! and one stored result for each command the loop recorded.
 //!
-//! **J4's negative control is two mutants, as the owner's ruling (B) is
-//! pending**: with the commit's durable identity removed — the commit rebuilt
+//! **J4's negative control is two mutants, worded as the owner decided on
+//! 2026-09-26 (decision 9)**: with the commit's durable identity removed — the commit rebuilt
 //! on resume instead of re-sent (M12) — this journey sees two findings or a
 //! conflict; with deduplication removed for CBR's own commands (M13), a typed
 //! conflict and no section. Both fail it. The crash matrix's other rows are

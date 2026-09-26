@@ -189,7 +189,7 @@ impl Provider {
         let needs = [("evidence.publish", Some(evidence::artifact_key(artifact)))];
         let in_force = self.authorize(named, &needs)?;
         // **An id a loop seals is out of every client's scope** (the owner's
-        // ruling 15), whatever its grant or authority says: CBR's own commit
+        // decision 15), whatever its grant or authority says: CBR's own commit
         // never reaches this check, and a client that prepared under one
         // first could deny a loop its checkpoint or its finding. Decided
         // after the principal's own reasons, in CORE's order, and alike for

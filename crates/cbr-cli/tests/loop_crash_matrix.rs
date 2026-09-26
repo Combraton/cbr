@@ -16,7 +16,7 @@
 //! | `loop.commit.after_apply` | the recorded commands are sent again and answered from what they stored: one finding, one `sealed` event |
 //!
 //! **The controls are mutants, not switches** (J4's control, worded as the
-//! owner's ruling (B) is pending): with the commit's durable identity removed
+//! owner decided on 2026-09-26, decision 9): with the commit's durable identity removed
 //! — the commit rebuilt on resume rather than re-sent (M12) — the last row
 //! sees two findings or a conflict; with deduplication removed for CBR's own
 //! commands (M13) it sees a typed conflict and no section.
@@ -24,7 +24,7 @@
 //! **CBR's own commands are checked as a client's are**, in the two rows
 //! after it. A recorded commit edited at rest is refused at step 4 and seals
 //! nothing (S4 skips step 4 for them). A finding whose id an upload took
-//! first — a store written before the owner's ruling (15) reserved the id —
+//! first — a store written before the owner's decision 15 reserved the id —
 //! is refused at step 7, and the loop ends in a typed conflict with no
 //! section (C3 takes the conflict as applied). **J4's second clause** is the
 //! three rows after those: a restart whose next turn fails, a cancellation
@@ -404,7 +404,7 @@ fn a_recorded_commit_edited_at_rest_is_refused_as_a_clients_would_be_and_seals_n
 fn a_finding_whose_id_an_upload_took_first_ends_the_loop_in_a_typed_conflict_and_carries_nothing() {
     // **The typed conflict, with no mutant.** A finding's id is its loop's,
     // hashed, and a loop's is its job's and item's, so a client can work it
-    // out. It may not prepare under it (the owner's ruling 15), but a store
+    // out. It may not prepare under it (the owner's decision 15), but a store
     // written before the reservation can hold such an upload, planted here.
     // The commit is prepared at revision 0, so its prepare is refused at
     // step 7, the loop ends `commit_conflict`, and the packet carries

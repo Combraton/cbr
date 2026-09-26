@@ -23,9 +23,10 @@ use crate::Options;
 use crate::session::{Session, at, canonical, object, string, subject};
 
 const REQUEST: &str = "context.request";
-/// The extension a request starts a loop with. **Pending the owner's
-/// ruling** on how a loop starts (m5 READINESS §9, m5b).
-const LOOP_EXTENSION: &str = "cbr/loop";
+/// The extension a request starts a loop with: the owner's `cbr/loop`
+/// (m5 READINESS, decision 8), spelled as the pinned `extension_key`
+/// pattern admits, a domain with a dot, a slash and a name.
+const LOOP_EXTENSION: &str = "combraton.github.io/cbr-loop";
 
 fn open(options: &Options) -> Result<Session, String> {
     Session::open(
@@ -138,10 +139,9 @@ pub fn submit(
 ) -> Result<(), String> {
     let (target, _) = crate::knowledge::repository_basis(repository, repository_id, commit, None)?;
     // **`--loop <item>=<procedure>` asks CBR to investigate one item's
-    // file a turn at a time** (m5b), as the `cbr/loop` extension, listed in
+    // file a turn at a time** (m5b), as the loop's extension, listed in
     // `requires` so that a provider which does not run loops refuses the
-    // request rather than preparing it without one. How a loop starts is
-    // pending the owner's ruling (m5 READINESS §9, m5b).
+    // request rather than preparing it without one.
     let extensions = match looped {
         None => Vec::new(),
         Some(specification) => {

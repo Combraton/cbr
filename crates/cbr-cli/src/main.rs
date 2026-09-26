@@ -43,9 +43,9 @@
 //! canonical JSON.
 //!
 //! `context --loop <item>=investigate` asks the provider to investigate that
-//! item's file a turn at a time, through the `cbr/loop` extension, which the
-//! command lists in `requires`: a provider that does not run loops refuses
-//! the request. How a loop starts is pending the owner's ruling.
+//! item's file a turn at a time, through the loop's extension,
+//! `combraton.github.io/cbr-loop`, which the command lists in `requires`: a
+//! provider that does not run loops refuses the request.
 
 mod context;
 mod evidence;

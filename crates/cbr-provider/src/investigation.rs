@@ -35,15 +35,17 @@
 //! line range and the digest of its bytes; the bytes are the repository's,
 //! read again from the pinned tree on resume.
 //!
-//! # How a loop starts is pending the owner's ruling (A)
+//! # How a loop starts
 //!
-//! A request carries `extensions: {"cbr/loop": {"procedure":
-//! "investigate", "item": …}}` and lists `cbr/loop` in `requires`, so a
-//! provider that does not run loops refuses the request rather than
-//! preparing it without one. The fallback, an `investigate` selector kind,
-//! needs no wire change and is silently a plain source item to any other
-//! provider. [`EXTENSION`] and [`requested`] are the one place either would
-//! change.
+//! By a request extension listed in `requires`, as the owner decided on
+//! 2026-09-26 (decision 8): a request carries `extensions:
+//! {"combraton.github.io/cbr-loop": {"procedure": "investigate", "item":
+//! …}}` and requires the key, so a provider that does not run loops refuses
+//! the request rather than preparing it without one. The decision names the
+//! extension `cbr/loop`; the pinned protocol's `extension_key` is a domain
+//! with a dot, a slash and a name, so the key spells it under the Combraton
+//! organisation's domain. [`EXTENSION`] and [`requested`] are the one place
+//! either would change.
 //!
 //! [m5 READINESS §4]: ../../docs/work/m5/READINESS.md
 
@@ -57,10 +59,9 @@ use crate::wire::response::Reply;
 
 /// The extension a request starts a loop with, listed in its `requires` so
 /// that a provider which does not understand it refuses the request rather
-/// than ignoring it. **Pending the owner's ruling (A)**; the fallback is an
-/// `investigate` selector kind, which needs no wire change and which another
-/// provider silently treats as a plain source item.
-pub const EXTENSION: &str = "cbr/loop";
+/// than ignoring it: the owner's `cbr/loop` (decision 8, 2026-09-26),
+/// spelled as the pinned `extension_key` pattern admits.
+pub const EXTENSION: &str = "combraton.github.io/cbr-loop";
 
 /// The one procedure m5b runs. m5d adds `distill_investigation` under the
 /// same extension.
@@ -77,7 +78,7 @@ pub const BY_SUBMISSION: &str = "submission";
 /// the readable-set gate.
 pub const RECORD_KIND: &str = "cbr.loop";
 
-/// What a request's `cbr/loop` extension asks for, once its shape has been
+/// What a request's loop extension asks for, once its shape has been
 /// checked against the request's own items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Requested {
@@ -87,8 +88,7 @@ pub struct Requested {
 
 /// The loop a submitted request asks for, if any.
 ///
-/// **Step 2's shape check for the extension**, pending the owner's ruling
-/// (A): an object naming `investigate` and one of the request's own items,
+/// **Step 2's shape check for the extension**: an object naming `investigate` and one of the request's own items,
 /// whose check is `source_included` — the only kind of item that names a
 /// file. Anything else is `invalid_envelope`, before anything is admitted.
 pub fn requested(
@@ -159,7 +159,7 @@ pub const CHUNK_PREFIX: &str = "lch.";
 /// its id says nothing more than that.
 pub const LOOP_ANCHOR: &str = "context_loop";
 
-/// **The ids a loop seals are CBR's own** (the owner's ruling 15): a
+/// **The ids a loop seals are CBR's own** (the owner's decision 15): a
 /// checkpoint's, a finding's and a chunk's. A loop's ids are ones a client
 /// can work out, so a client that prepared under one first could deny a
 /// loop its checkpoint or its finding; `evidence.upload.prepare` under one,

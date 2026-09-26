@@ -1060,9 +1060,8 @@ impl Provider {
 
     /// **Send one of a loop's recorded commands to this provider, as CBR's
     /// own principal.** Steps 4, 5 and 7 run exactly as for a client; step 6
-    /// is the owner's ruling (D), pending, and the recommended option is
-    /// what runs: admitted within the job's resolved view and readable
-    /// evidence, with no grant minted. The artifact it prepares is sealed
+    /// is as the owner decided (decision 10): admitted within the job's
+    /// resolved view and readable evidence, with no grant minted. The artifact it prepares is sealed
     /// under `under`, the loop's readable set.
     fn commit_as_cbr(&mut self, envelope: &Value, under: &Value) -> Result<Value, ProtocolError> {
         let command = crate::envelope::parse_command(envelope)?;

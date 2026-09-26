@@ -926,9 +926,10 @@ fn a_line_longer_than_one_read_is_read_in_pieces_and_nothing_is_dropped() {
 }
 
 fn request_with(extension: &str, kind: &str) -> (Value, Value) {
-    let params =
-        cbr_encoding::parse(format!(r#"{{"extensions":{{"cbr/loop":{extension}}}}}"#).as_bytes())
-            .expect("params");
+    let params = cbr_encoding::parse(
+        format!(r#"{{"extensions":{{"{EXTENSION}":{extension}}}}}"#).as_bytes(),
+    )
+    .expect("params");
     let payload = cbr_encoding::parse(
         format!(r#"{{"items":[{{"item_id":"f","check":{{"kind":"{kind}"}}}}]}}"#).as_bytes(),
     )
@@ -938,8 +939,9 @@ fn request_with(extension: &str, kind: &str) -> (Value, Value) {
 
 #[test]
 fn a_loop_is_asked_for_by_procedure_and_by_an_item_that_names_a_file() {
-    // **Pending the owner's ruling (A).** Anything else is refused at step 2
-    // rather than started as something the request did not ask for.
+    // **A loop is asked for by the extension** (decision 8). Anything else
+    // is refused at step 2 rather than started as something the request did
+    // not ask for.
     let (params, payload) = request_with(
         r#"{"procedure":"investigate","item":"f"}"#,
         "source_included",
@@ -983,4 +985,56 @@ fn a_loop_is_asked_for_by_procedure_and_by_an_item_that_names_a_file() {
     }
     let none = cbr_encoding::parse(b"{}").expect("params");
     assert_eq!(requested(&none, &payload).expect("no loop"), None);
+}
+
+/// `extension_key` in the pinned `common.schema.json`, as the file writes
+/// it: a domain of dot-separated labels, at least two, a slash, and a name.
+const EXTENSION_KEY_PATTERN: &str = r#""^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+/[a-z][a-z0-9_.-]{0,63}$""#;
+
+/// That pattern, by hand: this crate has no regular expressions.
+fn is_extension_key(key: &str) -> bool {
+    let Some((domain, name)) = key.split_once('/') else {
+        return false;
+    };
+    let label = |label: &str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    let labels: Vec<&str> = domain.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|l| label(l))
+        && name.len() <= 64
+        && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
+}
+
+#[test]
+fn the_loops_extension_key_is_one_the_pinned_protocol_admits() {
+    // **CORE §5.1: a key is a domain its author controls, a slash and a
+    // name**, and the pinned schema's pattern says so. CBR's own step 2
+    // checks only that a required key is present in `extensions`, so a key
+    // that broke the pattern would pass here and be `invalid_envelope` at a
+    // provider that checks it. The plan's `cbr/loop` has no dot.
+    let pinned =
+        include_str!("../../../../vendor/protocol/v0.1.0/schemas/core/1/common.schema.json");
+    assert!(
+        pinned.contains(EXTENSION_KEY_PATTERN),
+        "the pinned extension_key pattern is not the one checked here by hand"
+    );
+    for (key, admitted) in [
+        ("example.org/trace", true),
+        ("cbr/loop", false),
+        ("combraton.github.io/Loop", false),
+        ("-a.b/c", false),
+        ("a.b/c/d", false),
+    ] {
+        assert_eq!(is_extension_key(key), admitted, "{key}");
+    }
+    assert!(is_extension_key(EXTENSION), "{EXTENSION}");
 }
