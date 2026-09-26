@@ -513,6 +513,17 @@ pub struct Provider {
     /// when it has no subscriptions. Authentication and negotiation alone do
     /// not create such work.
     idle_maintenance_owed: bool,
+    /// **Set only while CBR sends one of a loop's recorded commands to
+    /// itself** (m5b), with the readable set the loop was resolved under.
+    ///
+    /// The commit is admitted as a client's command is — its digest checked
+    /// (step 4), deduplicated (step 5), its preconditions checked (step 7) —
+    /// under CBR's own principal. **Step 6 is the owner's ruling (D), and
+    /// pending**: the recommended option, built here, admits it within the
+    /// job's resolved view and readable evidence with no grant minted, so
+    /// step 6 is not run for it. The artifact it prepares is sealed under
+    /// this readable set.
+    acting_for_loop: Option<Value>,
 }
 
 impl Drop for Provider {
@@ -726,6 +737,7 @@ impl Provider {
             idle_processing_ticket: None,
             processing_wake: None,
             idle_maintenance_owed: false,
+            acting_for_loop: None,
         };
         // Last, and before any session exists: objects a crash left without a
         // root are collected (see `collect_unreferenced_objects`).
@@ -762,6 +774,7 @@ impl Provider {
             idle_processing_ticket: None,
             processing_wake: None,
             idle_maintenance_owed: false,
+            acting_for_loop: None,
         })
     }
 
@@ -1442,7 +1455,7 @@ impl Provider {
         if COMMANDS.contains(&method) {
             let command = envelope::parse_command(params)?;
             self.check_method_matches(method, &command.operation)?;
-            self.check_requires(&command.requires)?;
+            self.check_requires(&command.operation, &command.requires)?;
             // Step 6 for a command runs inside `admit_command`, **after**
             // deduplication: CORE section 15.5 has a replay skip step 6, so a
             // holder replaying its own bound command still receives its stored
@@ -1489,7 +1502,7 @@ impl Provider {
         let query = envelope::parse_query(params)?;
         self.check_method_matches(method, &query.operation)?;
         // `already_negotiated` is decided after steps 1 to 3.
-        self.check_requires(&query.requires)?;
+        self.check_requires(&query.operation, &query.requires)?;
 
         // Step 6 for a query, which has no command identity and so nothing to
         // deduplicate first. It runs before the operation looks anything up,
@@ -2414,13 +2427,19 @@ impl Provider {
     }
 
     /// Step 3: every `requires` entry must be negotiated and understood.
-    fn check_requires(&self, requires: &[String]) -> Result<(), ProtocolError> {
+    fn check_requires(&self, operation: &str, requires: &[String]) -> Result<(), ProtocolError> {
         let mut unknown = Vec::new();
         for entry in requires {
             let understood = if entry.contains('/') {
-                // An extension key. This build understands none, so naming one
-                // in `requires` is a refusal rather than a silent acceptance.
-                false
+                // An extension key. **This build understands exactly one**:
+                // `cbr/loop` on a context request, which starts a loop (m5b),
+                // and only in a launch with a model to run one — pending the
+                // owner's ruling (A) on how a loop starts. Any other key, or
+                // this one anywhere else, is a refusal rather than a silent
+                // acceptance.
+                entry == crate::investigation::EXTENSION
+                    && operation == "context.request.submit"
+                    && self.model.is_some()
             } else {
                 self.negotiated.as_ref().is_some_and(|selected| {
                     selected
@@ -2951,7 +2970,11 @@ impl Provider {
         // even after the grant was revoked (CORE section 15.5); after it, an
         // unauthorised principal cannot tell an existing subject from an
         // absent one, because the first lookup is step 7's preconditions.
+        // **CBR's own loop commit is admitted within the job's resolved view
+        // and readable evidence, with no grant minted** — pending the owner's
+        // ruling (D). Every other step runs for it as for a client.
         let in_force = match step6 {
+            _ if self.acting_for_loop.is_some() => None,
             Step6::Rights(needs) => self.authorize(command.grant.as_deref(), &needs)?,
             Step6::Issue(grant) => self.authorize_issue(&grant)?,
             Step6::Revoke => self.authorize_revoke(command)?,
@@ -3346,6 +3369,46 @@ mod tests {
         );
         assert_eq!(params.get("items"), Some(&Value::Array(vec![])));
         assert!(provider.subscriptions.is_empty(), "and it is gone");
+    }
+
+    // ---- the loop's extension (m5b) -------------------------------------
+
+    /// **Pending the owner's ruling (A)**: a request starts a loop with the
+    /// `cbr/loop` extension, required, so a provider that cannot run one
+    /// refuses the request rather than preparing it without one.
+    #[test]
+    fn the_loop_extension_is_understood_only_on_a_context_request_of_a_launch_with_a_model() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let mut provider = provider(directory.path());
+        let looped = vec![crate::investigation::EXTENSION.to_string()];
+        let refused = |result: Result<(), ProtocolError>| {
+            result.err().map(|error| error.code) == Some("unsupported_required_feature")
+        };
+        assert!(
+            refused(provider.check_requires("context.request.submit", &looped)),
+            "a launch with no model understood the loop"
+        );
+        provider.model = Some(std::sync::Arc::new(Serving {
+            dialect: crate::wire::Dialect::Responses,
+            model: "MiniMax-M3".into(),
+            wire: Wire::Replay,
+            counting: crate::model::Counting::WhenItCouldAdmit,
+            run_ceiling: None,
+        }));
+        assert!(
+            provider
+                .check_requires("context.request.submit", &looped)
+                .is_ok(),
+            "a launch with a model refused the loop"
+        );
+        assert!(
+            refused(provider.check_requires("evidence.upload.prepare", &looped)),
+            "the loop was understood on an operation that starts none"
+        );
+        assert!(
+            refused(provider.check_requires("context.request.submit", &["cbr/other".into()])),
+            "an extension this build does not know was understood"
+        );
     }
 
     // ---- effects: no fixture CBR can run exercises these ------------------

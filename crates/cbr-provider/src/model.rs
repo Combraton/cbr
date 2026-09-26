@@ -685,9 +685,6 @@ pub const REPAIRS: u32 = 1;
 ///
 /// The loop checks this against the job's ceiling before each turn, so the
 /// ledger never refuses a turn the loop asked.
-// Read by the arithmetic tests until the loop's check before each turn,
-// its first caller outside them, lands in the next commit.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn question_worst(body: &wire::request::Request, dialect: Dialect) -> u64 {
     let counted = |body: &wire::request::Request| {
         body.serialize_count(dialect).map_or(0, |count| {

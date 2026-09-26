@@ -32,6 +32,19 @@ pub const IDLE_PROCESSING_QUEUED: &str = "processing.idle.queued";
 pub const IDLE_PROCESSING_WOKEN: &str = "processing.idle.woken";
 /// A core-test put owns the processing lock but has not begun admission.
 pub const PUT_AFTER_PROCESSING_LOCK: &str = "core-test.put.after-processing-lock";
+/// A loop turn's answer taken and its record built, the batch that records
+/// it — the turn record, the checkpoint and the loop's pointer — not yet
+/// committed (m5b).
+pub const LOOP_TURN_AFTER_ANSWER: &str = "loop.turn.after_answer";
+/// A loop turn's batch committed.
+pub const LOOP_TURN_AFTER_CHECKPOINT: &str = "loop.turn.after_checkpoint";
+/// A checkpoint's object published and verified from disk, the batch that
+/// names it not committed.
+pub const LOOP_CHECKPOINT_AFTER_OBJECT: &str = "loop.checkpoint.after_object_published";
+/// A loop's finding commit recorded, none of its commands sent.
+pub const LOOP_COMMIT_BEFORE_APPLY: &str = "loop.commit.before_apply";
+/// Every command of a loop's finding commit applied, the loop not yet told.
+pub const LOOP_COMMIT_AFTER_APPLY: &str = "loop.commit.after_apply";
 
 const WATCHDOG: Duration = Duration::from_secs(30);
 

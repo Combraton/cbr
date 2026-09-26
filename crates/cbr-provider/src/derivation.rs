@@ -174,18 +174,15 @@ pub struct Question<'a> {
     pub offered: &'a [Offered],
     /// **What a loop's turn was shown of the loop so far**: the digest of
     /// its checkpoint's working part, so that a turn shown a different
-    /// state is a different question. Serialized only when present, so no
-    /// question asked before loops moves its digest.
-    ///
-    /// **Stub, written tests first**: nothing reads it yet, and the digest
-    /// does not cover it.
-    #[allow(dead_code)]
+    /// state is a different question (m5b). Serialized only when present,
+    /// so no question asked before loops moves its digest: a selection and
+    /// a discovery step have none.
     pub context: Option<&'a str>,
 }
 
 impl Question<'_> {
     pub fn to_value(&self) -> Value {
-        object(vec![
+        let mut question = object(vec![
             ("model", string(self.model)),
             ("dialect", string(self.dialect)),
             ("task", string(self.task)),
@@ -208,7 +205,11 @@ impl Question<'_> {
                         .collect(),
                 ),
             ),
-        ])
+        ]);
+        if let Some(context) = self.context {
+            crate::context::set(&mut question, "context", string(context));
+        }
+        question
     }
 
     /// The digest a retained answer is found by.
@@ -234,6 +235,16 @@ pub enum Answer {
     /// Several of the ids that were offered, in the order they were
     /// offered. Never a path, a line or a label.
     ChoseMany(Vec<String>),
+    /// **What one turn of a loop answered** (m5b), every bound having
+    /// held: the model's whole part of the working state, as it wrote it.
+    ///
+    /// It is model prose, and may quote what the turn read, so the record
+    /// holding it is sealed under the job's readable set like every other
+    /// record a loop leaves ([m5 READINESS §4]). What a turn *read* is not
+    /// here: that is the checkpoint's, by range and digest.
+    ///
+    /// [m5 READINESS §4]: ../../docs/work/m5/READINESS.md
+    Turn(crate::investigation::TurnAnswer),
     Unmet(&'static str),
 }
 
@@ -345,6 +356,7 @@ pub fn record(made: &Made<'_>) -> Value {
                     "chose_ids",
                     Value::Array(ids.iter().map(|id| string(id)).collect()),
                 )]),
+                Answer::Turn(answer) => object(vec![("turn", answer.to_value())]),
                 Answer::Unmet(reason) => object(vec![("unmet", string(reason))]),
             },
         ),
@@ -385,6 +397,12 @@ pub fn answer_of(record: &Value) -> Option<Answer> {
     }
     if let Some(ids) = answer.get("chose_ids").and_then(Value::as_array) {
         return strings(ids).map(Answer::ChoseMany);
+    }
+    // **A turn is read back through the same bounds it was taken under**,
+    // so a record that holds more than a turn may answer is unreadable
+    // rather than a longer answer.
+    if let Some(turn) = answer.get("turn") {
+        return crate::investigation::TurnAnswer::from_value(turn).map(Answer::Turn);
     }
     let unmet = answer.get("unmet").and_then(Value::as_str)?;
     Some(Answer::Unmet(reason(unmet)?))

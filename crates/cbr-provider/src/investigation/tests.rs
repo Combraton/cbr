@@ -247,12 +247,13 @@ fn selection_worst() -> u64 {
     ))
 }
 
-/// The figures READINESS §8 is to publish, so that a document cannot drift
-/// from the arithmetic it quotes. **Unpinned until the turn's body
-/// exists**: the change that builds it writes what these tests compute.
-const PUBLISHED_TURN: u64 = 0;
-const PUBLISHED_LOOP: u64 = 0;
-const PUBLISHED_ROOM: u64 = 0;
+/// The figures READINESS §8 publishes, so that a document cannot drift
+/// from the arithmetic it quotes: one turn at every bound, the loop's
+/// [`LOOP_MAX_TURNS`] of them, and what discovery and one selection leave
+/// of the per-job ceiling for it.
+const PUBLISHED_TURN: u64 = 86_544;
+const PUBLISHED_LOOP: u64 = 346_176;
+const PUBLISHED_ROOM: u64 = 352_981;
 
 #[test]
 fn a_turn_at_every_bound_fits_under_the_per_request_ceiling_however_it_is_repaired() {
@@ -943,4 +944,91 @@ fn a_loop_is_resumed_only_for_a_reader_its_sealed_set_covers() {
         !may_resume(None, &[app(), outside()], &[claim()], &[]),
         "a loop sealed with no readable set was resumed"
     );
+}
+
+// ---- added with the loop itself ------------------------------------------------------
+
+#[test]
+fn a_line_longer_than_one_read_is_read_in_pieces_and_nothing_is_dropped() {
+    // The one place a chunk ends inside a line: each piece is named by that
+    // line, and the pieces and the chunks around them tile the file.
+    let long = "z".repeat(LOOP_READ_BYTES * 2 + 5);
+    let text = format!("first\n{long}\nlast\n");
+    let chunks = plan(text.as_bytes());
+    let mut at = 0;
+    for chunk in &chunks {
+        assert_eq!(chunk.start_byte, at, "a gap or an overlap: {chunks:?}");
+        assert!(chunk.end_byte - chunk.start_byte <= LOOP_READ_BYTES);
+        at = chunk.end_byte;
+    }
+    assert_eq!(at, text.len(), "the plan stops short: {chunks:?}");
+    assert!(
+        chunks
+            .iter()
+            .filter(|chunk| chunk.start_line == 2 && chunk.end_line == 2)
+            .count()
+            >= 2,
+        "the long line is not read in pieces named by it: {chunks:?}"
+    );
+    assert!(plan(b"").is_empty(), "an empty file has a plan");
+}
+
+fn request_with(extension: &str, kind: &str) -> (Value, Value) {
+    let params =
+        cbr_encoding::parse(format!(r#"{{"extensions":{{"cbr/loop":{extension}}}}}"#).as_bytes())
+            .expect("params");
+    let payload = cbr_encoding::parse(
+        format!(r#"{{"items":[{{"item_id":"f","check":{{"kind":"{kind}"}}}}]}}"#).as_bytes(),
+    )
+    .expect("payload");
+    (params, payload)
+}
+
+#[test]
+fn a_loop_is_asked_for_by_procedure_and_by_an_item_that_names_a_file() {
+    // **Pending the owner's ruling (A).** Anything else is refused at step 2
+    // rather than started as something the request did not ask for.
+    let (params, payload) = request_with(
+        r#"{"procedure":"investigate","item":"f"}"#,
+        "source_included",
+    );
+    assert_eq!(
+        requested(&params, &payload).expect("a loop"),
+        Some(Requested {
+            procedure: INVESTIGATE.into(),
+            item: "f".into(),
+        })
+    );
+    for (what, extension, kind) in [
+        (
+            "another procedure",
+            r#"{"procedure":"distill_investigation","item":"f"}"#,
+            "source_included",
+        ),
+        (
+            "an item the request lacks",
+            r#"{"procedure":"investigate","item":"g"}"#,
+            "source_included",
+        ),
+        (
+            "an item that names no file",
+            r#"{"procedure":"investigate","item":"f"}"#,
+            "claim_included",
+        ),
+        (
+            "a member it does not define",
+            r#"{"procedure":"investigate","item":"f","turns":99}"#,
+            "source_included",
+        ),
+        ("not an object", r#""investigate""#, "source_included"),
+    ] {
+        let (params, payload) = request_with(extension, kind);
+        assert_eq!(
+            requested(&params, &payload).err().map(|error| error.code),
+            Some("invalid_envelope"),
+            "{what} was taken"
+        );
+    }
+    let none = cbr_encoding::parse(b"{}").expect("params");
+    assert_eq!(requested(&none, &payload).expect("no loop"), None);
 }

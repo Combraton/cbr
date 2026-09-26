@@ -183,6 +183,18 @@ impl Pool {
         Progress::Running
     }
 
+    /// Whether `key` has work in the pool, running or settled and not yet
+    /// taken.
+    ///
+    /// **A loop asks it before deciding whether a turn may start** (m5b):
+    /// a turn already in flight has been admitted and reserved, and the
+    /// checks that decide whether to start one — the job's ceiling above
+    /// all, which its own reservation now counts against — are not asked of
+    /// it again.
+    pub fn holds(&self, key: &str) -> bool {
+        self.slots.lock().expect("not poisoned").contains_key(key)
+    }
+
     /// Take `key`'s answer and free the key.
     ///
     /// The caller that reads a settled answer is the caller that releases

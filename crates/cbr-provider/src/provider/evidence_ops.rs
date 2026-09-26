@@ -371,12 +371,19 @@ impl Provider {
             limits.max_frame_bytes,
             limits.max_string_bytes,
         );
-        let record = Value::Object(vec![
+        let mut record = Value::Object(vec![
             ("descriptor".into(), descriptor.clone()),
             ("state".into(), Value::String("staged".into())),
             ("received".into(), Value::Int(0)),
             ("staged_at".into(), Value::String(self.clock.now())),
         ]);
+        // **A loop's finding is sealed under the loop's readable set** (m5b),
+        // carried on the record from its first revision, as a derivation's
+        // is: it is model prose that may quote what the job could read. Only
+        // CBR's own commit carries one; a client has no way to give one.
+        if let Some(under) = &self.acting_for_loop {
+            set(&mut record, "readable_under", under.clone());
+        }
         let outcome = Value::Object(vec![
             ("artifact".into(), subject(evidence::ARTIFACT, &key.id)),
             ("state".into(), Value::String("staged".into())),
@@ -725,9 +732,10 @@ impl Provider {
     fn readable_derivation(
         &self,
         in_force: Option<&Grant>,
+        id: &str,
         record: &Value,
     ) -> Result<(), ProtocolError> {
-        if self.covers_derivation(in_force, record)? {
+        if self.covers_derivation(in_force, id, record)? {
             return Ok(());
         }
         Err(ProtocolError::permission_denied(
@@ -738,13 +746,21 @@ impl Provider {
     /// Whether this caller may be shown this record at all. Split out
     /// because a **listing** hides one where `inspect` refuses it, and
     /// hiding is not an error.
+    ///
+    /// **It fails closed for what a loop seals** (m5b): a checkpoint, a
+    /// finding and a chunk a turn read are sealed with their set from the
+    /// first, so one without it is served to nobody — the provider cannot
+    /// tell it from one a defect sealed without its set, and a client
+    /// upload, which has no way to give one, is the only other way to make
+    /// one. A derivation sealed before m4d is still read as it was.
     fn covers_derivation(
         &self,
         in_force: Option<&Grant>,
+        id: &str,
         record: &Value,
     ) -> Result<bool, ProtocolError> {
         let Some(under) = member(record, "readable_under") else {
-            return Ok(true);
+            return Ok(!crate::investigation::sealed_by_a_loop(id));
         };
         let view: Vec<String> = crate::repositories::view(&self.store, in_force)
             .map_err(|_| ProtocolError::new_internal_error())?
@@ -789,7 +805,7 @@ impl Provider {
         let Some((revision, record)) = self.evidence_record(evidence::ARTIFACT, &id)? else {
             return Err(ProtocolError::not_found());
         };
-        self.readable_derivation(in_force, &record)?;
+        self.readable_derivation(in_force, &id, &record)?;
         let state = text(&record, "state").unwrap_or_default();
         let descriptor = member(&record, "descriptor")
             .cloned()
@@ -1072,7 +1088,7 @@ impl Provider {
             // hands back the same descriptor, so a gate on one door and
             // not the other is a gate with a second entrance. Counted as
             // filtered, because authorization hid something.
-            if !self.covers_derivation(in_force, &record)? {
+            if !self.covers_derivation(in_force, &id, &record)? {
                 filtered = true;
                 continue;
             }
@@ -1125,7 +1141,7 @@ impl Provider {
         let Some((_, record)) = self.evidence_record(evidence::ARTIFACT, &id)? else {
             return Err(ProtocolError::not_found());
         };
-        self.readable_derivation(in_force, &record)?;
+        self.readable_derivation(in_force, &id, &record)?;
         // Staged or abandoned: no sealed content exists.
         if text(&record, "state").as_deref() != Some("sealed") {
             return Err(ProtocolError::not_found());

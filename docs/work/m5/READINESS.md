@@ -268,6 +268,14 @@ m5a's figures were 40,680, 488,160 and 861,348. m5a-3 added the preamble, which 
 - **Discovery's flow is 489,192**, not the 373,188 [M4 READINESS §3](../m4/READINESS.md#what-model-assisted-discovery-costs-against-the-three-ceilings) published: terms 127,576 and choice 361,616. `discovery::tests` now computes it that way, `scripts/m4e_run.py` stops against it, and m4's table carries the correction.
 - **J2's figures still use the three-send convention, and are not changed here.** Under the same rule a part costs 159,840, a projection 639,360, and **a projection beside discovery 1,128,552, over the per-job ceiling**. So m5a's claim that a request whose limit covers both is never refused by its own job's ceiling does not hold at every bound. Re-pinning J2 moves `projection::tests`, `j2_run.py`'s `WORST_CASE_PROJECTION_TOKENS` and J2's live estimates; that, or a smaller part, is the owner's to rule on, and is recorded as open.
 
+**The loop's, as sized (m5b).** `investigation::tests` computes each from a turn's real body at every bound — the widest escaping for the chunk and the model's prose, a path of 1,024 characters in every inspected entry, a task larger than the protocol admits — and pins it:
+
+- **One turn's worst case is 86,544**: every attempt of the turn's question counted before it is sent, and its repair the larger. Each send is under the per-request ceiling of 250,000.
+- **A whole loop's is 346,176**: `LOOP_MAX_TURNS`, 4, turns.
+- **The room for it is 352,981**: the per-job ceiling of 1,000,000 less discovery's flow of 489,192 and one item's selection question at its bound, 157,827 (eight spans of retrieval's largest, a 512-character selector). A request that asks one item, runs discovery and then loops is never refused by its own job's ceiling at its last turn. The check before each turn, against that turn's own worst case, is a guard and not the plan.
+
+That room is why the loop's bounds are small: `LOOP_READ_BYTES` 1,024 in whole lines, at most 4 findings of 128 bytes each citing at most 2 chunks, 2 hypotheses and 2 unresolved questions of 96 bytes, a checkpoint of at most 64 KiB, and a stall after 2 turns that leave the model's part unchanged. The call limit is derived, 16: four sends a turn. Every bound is reached by a fixture in `loop_termination.rs`.
+
 ## 9. The pull requests, each with its gate
 
 In the order the owner set: J2, then the loop, then the tools, then the families that need both. **J2 live failed on 2026-09-25**, so m5a-3 and J2's live rerun come before m5b. **The two families added on 2026-09-25 go after m5e and before m5f**, so that maintenance, whose triggers include completed investigations, can start them. The whole order is m5a, m5a-3 and J2's rerun, m5b, m5c, m5d, m5e, m5i, m5j, m5f and m5h, with m5g at any point. Where m5a-3 and the two families sit is this session's proposal and the owner's to change.

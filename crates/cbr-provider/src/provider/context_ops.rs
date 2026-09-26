@@ -34,6 +34,8 @@ use crate::grants::Grant;
 use crate::peer::{self, PeerConfig};
 use crate::store::{Change, Commit, NewEvent, ProviderEvent, ProviderWrite, SubjectKey};
 
+mod loop_ops;
+
 /// One repository the compiler may read, at the tree the basis names.
 /// How many symbolic links are followed before the chain is refused. A
 /// link to a link is ordinary; eight of them is a loop or a trap.
@@ -161,6 +163,9 @@ struct Tick {
     batch: Batch,
     /// `(artifact, captured_at)` for every packet sent to an evidence peer.
     captures: Vec<(String, String)>,
+    /// Barriers to pause at **once this tick's batch has committed**: a
+    /// loop's turn is durable only then (m5b).
+    after_commit: Vec<&'static str>,
 }
 
 enum TickError {
@@ -621,6 +626,31 @@ impl Provider {
         let capacity = int(job, &["limits", "output_capacity", "amount"]);
         if context::mandatory_size(&steps, list(job, &["items"])) > capacity {
             steps = vec![object(vec![("end", string("budget_insufficient"))])];
+        }
+        // **The loop runs after the compile's own questions** (m5b): items
+        // first, discovery next, and a loop turn spends a unit of the same
+        // investigation limit, so it is given what they left. It is its own
+        // step, one turn a tick, so nothing asked here is asked again
+        // between turns.
+        let looped = at(job, &["loop"]);
+        let publishes = steps.last().map(|last| context::step(last).0) == Some("publish");
+        if !context::is_null(looped) && publishes {
+            let units = assist
+                .investigation
+                .saturating_sub(assist.asked.borrow().len() as i64)
+                .max(0);
+            let at = steps.len() - 1;
+            steps.insert(
+                at,
+                object(vec![(
+                    "loop",
+                    object(vec![
+                        ("id", looped.get("id").cloned().unwrap_or(Value::Null)),
+                        ("item", looped.get("item").cloned().unwrap_or(Value::Null)),
+                        ("units", Value::Int(units)),
+                    ]),
+                )]),
+            );
         }
         Ok(steps)
     }
@@ -2991,12 +3021,35 @@ impl Provider {
         assist: &Assist<'_>,
         evidence: &[String],
     ) -> Result<(), TickError> {
+        // **The job's own readable set, carried with the record.** A
+        // derivation names paths and line ranges of repositories the job
+        // could read; serving it to a reader who could not read them is the
+        // M3 leak arriving through a new door.
+        //
+        // **And the evidence the question showed**, since m5a: not the
+        // job's whole set, because a part of one artifact's projection
+        // reveals nothing of another the same request named, and a reader
+        // who may read this one is owed it.
+        let under = crate::derivation::readable_under(assist.view, assist.claims, evidence);
+        self.seal_derivation_under(tick, record, under)?;
+        Ok(())
+    }
+
+    /// [`Self::seal_derivation`], under a readable set the caller resolved:
+    /// a loop's turn record is sealed under the loop's (m5b). Returns the
+    /// record's artifact id.
+    fn seal_derivation_under(
+        &self,
+        tick: &mut Tick,
+        record: &Value,
+        under: Value,
+    ) -> Result<String, TickError> {
         let bytes = crate::derivation::bytes(record);
         let digest = cbr_encoding::digest_bytes(&bytes);
         let id = crate::derivation::artifact_id(&digest);
         let artifact_key = crate::evidence::artifact_key(&id);
         if self.store.revision(&artifact_key)? != 0 || tick.batch.written(&artifact_key).is_some() {
-            return Ok(());
+            return Ok(id);
         }
         let payload = crate::derivation::descriptor(record, &digest, bytes.len());
         let descriptor = crate::evidence::parse_descriptor(&payload, &self.config.principal)?;
@@ -3005,19 +3058,7 @@ impl Provider {
             ("descriptor", descriptor),
             ("state", string("sealed")),
             ("staged_at", string(&tick.now)),
-            // **The job's own readable set, carried with the record.**
-            // A derivation names paths and line ranges of repositories
-            // the job could read; serving it to a reader who could not
-            // read them is the M3 leak arriving through a new door.
-            (
-                "readable_under",
-                //
-                // **And the evidence the question showed**, since m5a: not
-                // the job's whole set, because a part of one artifact's
-                // projection reveals nothing of another the same request
-                // named, and a reader who may read this one is owed it.
-                crate::derivation::readable_under(assist.view, assist.claims, evidence),
-            ),
+            ("readable_under", under),
         ]);
         let revision = self.tick_save(tick, &artifact_key, &sealed)?;
         tick.batch.event(
@@ -3029,7 +3070,7 @@ impl Provider {
                 ("size", Value::Int(bytes.len() as i64)),
             ]),
         );
-        Ok(())
+        Ok(id)
     }
 
     /// Seal a cited file as evidence, unless an artifact already holds it.
@@ -3093,6 +3134,19 @@ impl Provider {
     ) -> Result<Value, ProtocolError> {
         let request_key = self.context_shape(&command)?;
         context::check_submit_payload(&command.payload)?;
+        // **The loop a request asks for** (m5b), its shape checked with the
+        // rest of step 2. Only a `requires`d extension is read: one the
+        // command did not require is not part of its identity. How a loop
+        // starts is pending the owner's ruling (A).
+        let looped = if command
+            .requires
+            .iter()
+            .any(|entry| entry == crate::investigation::EXTENSION)
+        {
+            crate::investigation::requested(params, &command.payload)?
+        } else {
+            None
+        };
         // Step 3: an obligation, or a claim check, whose feature this session
         // did not negotiate is never accepted under another meaning.
         let missing: Vec<Value> = context::needed_features(&command.payload)
@@ -3169,10 +3223,15 @@ impl Provider {
         let claims = self.readable_claims(params)?;
         let evidence = self.readable_evidence(params, payload)?;
         let mut joined = None;
-        if self.selected_feature("context.shared_jobs") {
+        // **A loop is its request's own**: a request asking for one joins
+        // no job, and a job running one is joined by no request, since what
+        // a subscriber would receive is a finding it never asked for.
+        if self.selected_feature("context.shared_jobs") && looped.is_none() {
             for (job_id, _, value) in self.store.subjects_in_recorded_order(JOB)? {
                 let mut job = parse_record(&value)?;
-                if context::may_join(&job, &principal, payload, &view, &claims, &evidence) {
+                if context::is_null(at(&job, &["loop"]))
+                    && context::may_join(&job, &principal, payload, &view, &claims, &evidence)
+                {
                     context::push(&mut job, "requests", string(&id));
                     joined = Some((job_id, job));
                     break;
@@ -3226,6 +3285,17 @@ impl Provider {
                     Value::Array(vec![object(vec![("compile", Value::Object(Vec::new()))])]),
                 );
                 set(&mut job, "compiler", string(compiler::COMPILER));
+            }
+            if let Some(looped) = &looped {
+                set(
+                    &mut job,
+                    "loop",
+                    object(vec![
+                        ("procedure", string(&looped.procedure)),
+                        ("item", string(&looped.item)),
+                        ("id", string(&loop_ops::loop_id(&id, &looped.item))),
+                    ]),
+                );
             }
             (id.clone(), job)
         });
@@ -3307,11 +3377,15 @@ impl Provider {
             object(vec![("job_continues", Value::Bool(job_continues))]),
             &command.caused_by,
         );
-        let also = vec![Change {
+        let mut also = vec![Change {
             key: key(JOB, &job_id),
             value: canonical(&job),
             event: ended,
         }];
+        // A loop nobody is waiting for ends with its job (m5b).
+        if !job_continues && let Some(stopped) = self.loop_cancelled(&job)? {
+            also.push(stopped);
+        }
         let outcome = object(vec![
             ("request", subject(REQUEST, &request_key.id)),
             ("state", string("cancelled")),
@@ -3562,6 +3636,9 @@ impl Provider {
     /// Advance every running job against the provider clock, one owner
     /// transaction per job.
     pub(super) fn tick_context(&mut self) -> Result<(), ProtocolError> {
+        // **A loop's recorded commit is sent before any job advances**, so
+        // the job waiting on it sees it applied in this same tick (m5b).
+        self.apply_loop_commits()?;
         let jobs = self.store.subjects_in_recorded_order(JOB)?;
         for (job_id, _, value) in jobs {
             let mut job = parse_record(&value)?;
@@ -3573,6 +3650,7 @@ impl Provider {
                 now: self.clock.now(),
                 batch: Batch::default(),
                 captures: Vec::new(),
+                after_commit: Vec::new(),
             };
             match self.advance(&mut job, &mut tick) {
                 Ok(ended) => {
@@ -3601,6 +3679,9 @@ impl Provider {
                             &tick.batch.events,
                             &tick.now,
                         )?;
+                    }
+                    for barrier in tick.after_commit {
+                        crate::barriers::pause(barrier);
                     }
                 }
                 Err(TickError::NotSealed(not_sealed)) => {
@@ -3755,6 +3836,13 @@ impl Provider {
                     }
                 }
                 "conditions" => set(job, "conditions", argument.clone()),
+                // **One turn of the loop a tick**, until it has ended and
+                // carried what it found (m5b).
+                "loop" => {
+                    if !self.loop_step(job, argument, tick)? {
+                        break;
+                    }
+                }
                 "publish" => {
                     if !self.publish_all(job, tick, None)? {
                         break;
