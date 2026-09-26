@@ -11,14 +11,20 @@ This is a dated navigation snapshot. Reconcile it with Git, linked issues and cu
 
 ## This change — m5b: the loop and its checkpoints
 
-On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at `6d5cb4d` (a merge, not a rebase). **Not pushed.** No model has been called. What was built is [m5 READINESS §4](m5/READINESS.md#termination-and-checkpoints) and [§8](m5/READINESS.md#8-every-new-bound-has-its-arithmetic-computed-by-a-test-and-a-fixture-that-reaches-it); J4's record is in [JOURNEYS](../verification/JOURNEYS.md#j4-a-loop-killed-at-each-boundary-commits-one-finding-and-none-it-never-derived--simulated).
+On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at `6d5cb4d` and again at `919a6d9` (`890dfcd`), which carries `main` at `4dcfb04` (#47, `packet_invalid`); each is a merge, not a rebase. **Not pushed.** No model has been called. What was built is [m5 READINESS §4](m5/READINESS.md#termination-and-checkpoints) and [§8](m5/READINESS.md#8-every-new-bound-has-its-arithmetic-computed-by-a-test-and-a-fixture-that-reaches-it); J4's record is in [JOURNEYS](../verification/JOURNEYS.md#j4-a-loop-killed-at-each-boundary-commits-one-finding-and-none-it-never-derived--simulated).
 
 - **The loop.** A request asks for it by a required extension (decision 8), spelled `combraton.github.io/cbr-loop` because the pinned `extension_key` pattern refuses `cbr/loop`; the spelling is this session's reading. One turn a tick, after the compile's items and discovery. Each turn is one M4 question over a fixed chunk, asked under `SERVING_COUNTING` whatever the launch's control says. It seals checkpoints `ckp.`, chunks `lch.` and one finding `lfd.`, committed as CBR's own principal through the upload path. Step 6 admits that commit within the job's view (decision 10), and the three prefixes are reserved for CBR (decision 15).
 - **Sized over every dialect** (decision 16): a turn's worst case is 51,620, and six turns cost 309,720, in a room of 313,619. The read bound is 896 bytes; at 1,024 bytes five turns fit.
 - **`m5-arith` merged in.** Its `model::question_worst` replaced m5b's four-send version, and `d08d682`'s re-pinning of discovery to 489,192 was reverted.
+- **`packet_invalid` meets the loop** (`890dfcd`, `36a1346`, `2b857dd`). #47 holds a tick's packets until the tick has run, and commits its batch only after `seal_packets`. A turn's rows are in that batch, so a refused tick commits nothing of the loop, and the object of a checkpoint it sealed is left to the start-time collection pass, as a derivation's is. The finding is sealed by `apply_loop_commits` before any job advances, so a later refusal does not reach it. At the deadline, the loop ends itself before asking, and the deadline then publishes; when the guard refuses that packet, the loop's ending is dropped with the tick, and the job used to end with its loop left `running`. `end_refused_job` now ends the loop too, as a cancel does (`loop_ended_with`). Test: `a_loop_whose_job_the_guard_refuses_at_its_deadline_ends_with_the_job`, red at `36a1346`, with the defect planted at rest.
 - **J4, simulated**, through `cbr` (`journey_four.rs`): killed at `loop.commit.after_apply` and restarted, it leaves one `lfd.` artifact and one sealed event, with no model call after the restart. `cbr expand` returns each citation's chunk, and a narrow grant is refused the finding. The control is worded as decided (decision 9): M12 gives two findings, and M13 a typed conflict and no section.
 
-### m5b's open policy questions, answered here for the owner to overturn
+### This session's readings, for the owner to overturn
+
+- **The extension key is spelled `combraton.github.io/cbr-loop`.** Decision 8 names `cbr/loop`, and the pinned `extension_key` pattern requires a dotted domain, which `cbr/loop` lacks. `investigation::tests` holds the key to the pattern.
+- **The read bound is 896 bytes.** Decision 16 kept the per-job ceiling and gives a loop about six turns. At 1,024 bytes, five turns fitted and six did not, by 4,237. Moving the read is this session's choice; shrinking the prose bounds was the other way.
+- **A loop whose job the guard refuses ends `packet_invalid`**, its job's reason, as a cancelled job's loop ends `cancelled`.
+- **The three policy questions of m5b**, answered as follows:
 
 1. **Confirming a commit when the command history is gone: yes, by reading.** When step 5 refuses a recorded command with `dedupe_history_unavailable`, the loop reads the finding it recorded. It must be sealed, not purged, under the loop's readable set, produced by the `provider_id`, with the recorded digest and size, and with those bytes on disk. Then the commit is confirmed; anything else ends `commit_unconfirmed`. Nothing is rebuilt. Tests: three rows in `loop_crash_matrix.rs`.
 2. **A client principal equal to the `provider_id`: refused.** Such a client would share the loop's command history and could take a derivable command id first. The launch refuses it as `principal`, as an authority or as a credential's principal; `--issue-credential` refuses it; and `core.authenticate` refuses a stored credential for it. Tests: two in `production_and_restart.rs`.
@@ -60,7 +66,7 @@ On `m5b/loop`, off `main` at `80cdfbe`, with `m5-arith/convention` merged in at 
 - `context.expand` of a loop's citation checks `may_read` only, as for every citation.
 - `apply_loop_commits` reads every loop record on every tick.
 - CBR's step 2 does not check an extension key against the pinned pattern (pre-existing).
-- m5 READINESS §9's order paragraph still calls m5-arith and m5-settle proposals. The owner's decisions 11 and 13 arrive with main's merge, which carries the numbered list 7–18 these documents cite.
+- m5 READINESS §8 says sizing a projection beside the flow and a selection question "is proposed for m5e (§9, the m5-arith row)", and that row does not mention it. The sentence is main's, from m5-arith.
 
 ## Earlier — m5-arith: one worst-case convention, and the candidate cut
 

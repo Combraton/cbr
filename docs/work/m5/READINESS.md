@@ -144,7 +144,7 @@ A tool argument is text a model wrote and CBR then acts on, which is what m4e sa
   - `loop_turn_limit`, or `investigation_budget_exhausted` when the request's limit is the lower;
   - `loop_no_progress`, after `STALL_TURNS` turns in a row that leave the model's part unchanged;
   - `job_over_ceiling`, checked before each turn against that turn's worst case;
-  - `deadline_passed` or `cancelled`;
+  - `deadline_passed` or `cancelled`, or `packet_invalid` when the publication guard ends its job (item 7), which ends a loop still running with it;
   - an answer's own typed failure after repair;
   - at resume, `loop_plan_diverged`, `loop_checkpoint_diverged` or `source_absent_at_basis`.
 
