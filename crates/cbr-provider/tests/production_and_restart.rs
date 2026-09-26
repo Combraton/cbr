@@ -891,3 +891,142 @@ fn a_claim_and_its_decision_survive_sigkill_at_their_positions() {
     );
     provider.stop();
 }
+
+/// **CBR's own principal is its `provider_id`, and no client is it** (m5b).
+/// A loop's commit is sent as that principal, so a client of the same name
+/// would share the loop's command history: it could send a command under
+/// one of the loop's derivable command ids first, and the loop's own would
+/// meet a conflict. So a launch that names it as a client principal fails
+/// to start, and issuing a credential for it is refused.
+#[test]
+fn a_launch_or_credential_naming_the_providers_own_id_as_a_client_is_refused() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let path = directory.path().join("own.json");
+    let own_credential = format!("ccred1.ctx.{}", "A".repeat(43));
+    for config in [
+        r#"{"format":"cbr-config/1","principal":"cbr"}"#.to_string(),
+        r#"{"format":"cbr-config/1","principal":"owner","authority_principals":["owner","cbr"]}"#
+            .to_string(),
+        r#"{"format":"cbr-config/1","principal":"owner","provider_id":"owner"}"#.to_string(),
+        format!(
+            r#"{{"format":"combraton-conformance-config/1","principal":"owner","provider_id":"ctx","credentials":[{{"credential":"{own_credential}"}}]}}"#
+        ),
+    ] {
+        std::fs::write(&path, &config).expect("writes config");
+        let output = Command::new(binary())
+            .arg("--data-dir")
+            .arg(directory.path())
+            .arg("--config")
+            .arg(&path)
+            .stdin(Stdio::null())
+            .output()
+            .expect("runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "a launch naming the provider's own id as a client started: {config}"
+        );
+        assert!(
+            stderr.contains("this provider's own `provider_id`"),
+            "the refusal must say why: {stderr}"
+        );
+    }
+
+    std::fs::write(&path, r#"{"format":"cbr-config/1","principal":"owner"}"#).expect("writes");
+    let issue = |principal: &str| {
+        Command::new(binary())
+            .arg("--data-dir")
+            .arg(directory.path())
+            .arg("--config")
+            .arg(&path)
+            .arg("--issue-credential")
+            .arg(principal)
+            .stdin(Stdio::null())
+            .output()
+            .expect("runs")
+    };
+    let refused = issue("cbr");
+    assert!(
+        !refused.status.success(),
+        "a credential was issued for the provider's own id"
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("this provider's own `provider_id`"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    // The same launch issues one for anybody else, so the refusal is about
+    // the name.
+    assert!(issue("reader").status.success(), "a reader's was refused");
+}
+
+/// **A credential stored for the provider's own id authenticates nobody**,
+/// whatever wrote it: a store issued one before the launch refused it, or
+/// it was written at rest.
+#[test]
+fn a_stored_credential_for_the_providers_own_id_authenticates_nobody() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("temp dir");
+    let sockets = directory.path().join("sockets");
+    std::fs::create_dir(&sockets).expect("socket dir");
+    std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o700)).expect("0700");
+    let socket = sockets.join("provider.sock");
+    let data = directory.path().join("data");
+    std::fs::create_dir(&data).expect("data dir");
+    let owner = format!("ccred1.owner.{}", "A".repeat(43));
+    let own = format!("ccred1.conformance-provider.{}", "B".repeat(43));
+    let config = directory.path().join("socket.json");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"format":"combraton-conformance-config/1","principal":"owner","authority_principals":["owner"],"credentials":[{{"credential":"{owner}"}}]}}"#
+        ),
+    )
+    .expect("config");
+    let mut provider = Command::new(binary())
+        .arg("--data-dir")
+        .arg(&data)
+        .arg("--config")
+        .arg(&config)
+        .arg("--socket")
+        .arg(&socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("provider starts");
+    // The owner authenticates, which also says the store is open.
+    let _owner = SocketSession::connect(&socket, &owner);
+    let stored = rusqlite::Connection::open(data.join("cbr.sqlite"))
+        .expect("opens the store")
+        .execute(
+            "INSERT INTO credentials (digest, principal, revoked) VALUES (?1, ?2, 0)",
+            rusqlite::params![
+                cbr_encoding::sha256_hex(own.as_bytes()),
+                "conformance-provider"
+            ],
+        )
+        .expect("stores a credential");
+    assert_eq!(stored, 1);
+
+    let stream = std::os::unix::net::UnixStream::connect(&socket).expect("connects");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("timeout");
+    let mut writer = stream.try_clone().expect("clone");
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":"auth","method":"core.authenticate","params":{{"operation":"core.authenticate","message_id":"m-auth","payload":{{"credential":"{own}"}}}}}}"#
+    )
+    .expect("writes");
+    let mut answered = String::new();
+    BufReader::new(stream)
+        .read_line(&mut answered)
+        .expect("reads a response");
+    assert!(
+        answered.contains("authentication_failed"),
+        "a credential for the provider's own id authenticated: {answered}"
+    );
+    provider.kill().expect("SIGKILL");
+    provider.wait().expect("reaped");
+}

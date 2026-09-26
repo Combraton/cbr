@@ -31,10 +31,13 @@
 //! and a deadline, each report no finding the loop never derived (M14 for
 //! the first, D1 for the last).
 //!
-//! **The last row is the conformance arm, a finding and not a control**:
-//! with the deduplication history gone, the recorded commit cannot be
-//! confirmed, and the loop says so and carries nothing rather than rebuild
-//! it.
+//! **The last rows are the conformance arm, a finding and not a control**:
+//! with the deduplication history gone, step 5 cannot answer the recorded
+//! commands, and the loop confirms its commit by reading the finding it
+//! recorded (this session's answer at m5b, for the owner to overturn). A
+//! finding sealed as recorded confirms it; nothing sealed, or anything else
+//! under its id, confirms nothing, and the loop says so and carries nothing
+//! rather than rebuild it (C2 takes a refusal for a confirmation).
 //!
 //! **No model is called.** The transport is the `model.fake` control.
 
@@ -47,7 +50,7 @@ use looping::{
     finishing_turn, first_turn, limit_for, loop_sections, loop_text, sealed_events, sealed_packet,
     settle, start, start_with, state, submit, the_loop, turn_records, wait_for,
 };
-use serving::Fixture;
+use serving::{Fixture, Running};
 
 const REQUEST: &str = "crash";
 
@@ -604,36 +607,37 @@ fn a_deadline_that_passes_mid_loop_ends_it_asks_nothing_more_and_commits_nothing
     );
 }
 
+/// Restart a provider killed at `barrier` with its deduplication history
+/// gone: `dedupe.advance_on_start`, a conformance test control, makes it
+/// forget every command it stored, so step 5 refuses each of the loop's
+/// recorded commands with `dedupe_history_unavailable`.
+fn restarted_without_history(fixture: &Fixture) -> Running {
+    looping::start_with_members(
+        fixture,
+        &["failed".to_string()],
+        &[],
+        r#""dedupe":{"advance_on_start":1}"#,
+    )
+}
+
 #[test]
-fn a_commit_whose_deduplication_history_is_gone_ends_unconfirmed_and_is_never_rebuilt() {
-    // **The conformance arm, recorded as a finding and not a control** (m5b
-    // plan §6). `dedupe.advance_on_start`, a conformance test control, makes
-    // the restarted provider forget every command it stored. The loop's
-    // recorded commands then cannot be confirmed: step 5 refuses each with
-    // `dedupe_history_unavailable`, so the loop ends `commit_unconfirmed`
-    // and carries nothing. It is not rebuilt under a new identity, and no
-    // model is asked again. The finding the first run sealed stays sealed,
-    // and no packet carries it.
+fn a_commit_whose_deduplication_history_is_gone_is_confirmed_by_reading_the_finding_it_sealed() {
+    // **The conformance arm** (m5b plan §6). The commit was applied before
+    // the kill, and the restarted provider has forgotten it. The loop then
+    // reads the finding it recorded: sealed, not purged, under the loop's
+    // readable set, produced by CBR's own principal, with the recorded
+    // digest and those bytes on disk. That is its commit, confirmed; it is
+    // not rebuilt, and no model is asked again.
     let fixture = killed_at(AFTER_APPLY, &[first_turn(), finishing_turn()]);
     let data = fixture.data();
     let applied = artifacts(&data, "lfd.");
     assert_eq!(applied.len(), 1, "the premise: the commit was applied");
     let sent = bodies(&data).len();
 
-    let _restarted = looping::start_with_members(
-        &fixture,
-        &["failed".to_string()],
-        &[],
-        r#""dedupe":{"advance_on_start":1}"#,
-    );
+    let _restarted = restarted_without_history(&fixture);
     let settled = settle(&fixture, REQUEST);
     assert_eq!(state(&settled), "ready", "{settled:?}");
-    let record = the_loop(&data);
-    assert_eq!(end_reason(&record), "commit_unconfirmed", "{record:?}");
-    assert!(
-        !committed(&record),
-        "an unconfirmed commit says it committed"
-    );
+    assert_eq!(end_reason(&the_loop(&data)), "loop_finished");
     assert_eq!(
         bodies(&data).len(),
         sent,
@@ -642,11 +646,90 @@ fn a_commit_whose_deduplication_history_is_gone_ends_unconfirmed_and_is_never_re
     assert_eq!(
         artifacts(&data, "lfd."),
         applied,
-        "the commit was rebuilt: the findings are not the one applied before the kill"
+        "the commit was rebuilt: the finding is not the one applied before the kill"
     );
-    assert_eq!(sealed_events(&data, "lfd."), 1, "one `sealed` event for it");
+    assert_finished_once(&fixture);
+}
+
+#[test]
+fn a_commit_whose_history_is_gone_before_it_was_applied_ends_unconfirmed_and_is_never_rebuilt() {
+    // Nothing of the commit was applied, and nothing can confirm it: the
+    // loop ends `commit_unconfirmed` and carries nothing. It is not rebuilt
+    // under a new generation, and no model is asked again.
+    let fixture = killed_at(BEFORE_APPLY, &[first_turn(), finishing_turn()]);
+    let data = fixture.data();
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "the premise: nothing of the commit was applied"
+    );
+    let sent = bodies(&data).len();
+
+    let _restarted = restarted_without_history(&fixture);
+    let settled = settle(&fixture, REQUEST);
+    assert_eq!(state(&settled), "ready", "{settled:?}");
+    let record = the_loop(&data);
+    assert_eq!(end_reason(&record), "commit_unconfirmed", "{record:?}");
+    assert!(
+        !committed(&record),
+        "an unconfirmed commit says it committed"
+    );
+    assert!(
+        artifacts(&data, "lfd.").is_empty(),
+        "the commit was rebuilt"
+    );
+    assert_eq!(sealed_events(&data, "lfd."), 0);
+    assert_eq!(
+        bodies(&data).len(),
+        sent,
+        "a model was called after the restart"
+    );
     assert!(
         loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
         "the packet carries a finding whose commit could not be confirmed"
     );
+}
+
+#[test]
+fn with_the_history_gone_a_finding_that_is_not_the_recorded_one_confirms_nothing() {
+    // Each edit, made at rest to the finding the commit sealed, leaves it
+    // something the loop did not record: then the loop cannot confirm its
+    // commit by reading it, ends `commit_unconfirmed` and carries nothing.
+    let edits: [(&str, fn(&mut cbr_encoding::Value)); 4] = [
+        ("not sealed", |record| {
+            *looping::member_at(record, &["state"]) = cbr_encoding::Value::String("staged".into());
+        }),
+        ("with no readable set", |record| {
+            *looping::member_at(record, &["readable_under"]) = cbr_encoding::Value::Null;
+        }),
+        ("another principal's", |record| {
+            *looping::member_at(record, &["descriptor", "producer", "principal"]) =
+                cbr_encoding::Value::String("owner".into());
+        }),
+        ("of other bytes", |record| {
+            *looping::member_at(record, &["descriptor", "digest"]) =
+                cbr_encoding::Value::String(cbr_encoding::digest_bytes(b"other bytes"));
+        }),
+    ];
+    for (what, edit) in edits {
+        let fixture = killed_at(AFTER_APPLY, &[first_turn(), finishing_turn()]);
+        let data = fixture.data();
+        let applied = artifacts(&data, "lfd.");
+        assert_eq!(applied.len(), 1, "the premise: the commit was applied");
+        looping::edit_while_stopped(&data, "evidence.artifact", &applied[0].0, edit);
+
+        let _restarted = restarted_without_history(&fixture);
+        let settled = settle(&fixture, REQUEST);
+        assert_eq!(state(&settled), "ready", "{what}: {settled:?}");
+        let record = the_loop(&data);
+        assert_eq!(
+            end_reason(&record),
+            "commit_unconfirmed",
+            "a finding {what} confirmed the commit: {record:?}"
+        );
+        assert!(!committed(&record), "{what}: it says it committed");
+        assert!(
+            loop_sections(&sealed_packet(&fixture, REQUEST)).is_empty(),
+            "{what}: the packet carries a finding whose commit could not be confirmed"
+        );
+    }
 }
