@@ -285,7 +285,7 @@ impl Provider {
                 } else {
                     let working = Working {
                         goal: text(&request_record, &["consumer", "task"]).to_string(),
-                        basis: at(job, &["basis"]).clone(),
+                        basis: inv::Basis::pinned(at(job, &["basis"]), &repository),
                         // Nothing sets a constraint in m5b; `tests.rs`
                         // sizes the checkpoint with none.
                         constraints: Vec::new(),

@@ -109,10 +109,9 @@ fn widest_repository() -> String {
 }
 
 /// What a loop's working state keeps of its job's `basis`, for a loop over
-/// an item of `repository`.
-fn pinned(basis: &Value, repository: &str) -> Value {
-    let _ = repository;
-    basis.clone()
+/// an item of `repository`: what the provider keeps.
+fn pinned(basis: &Value, repository: &str) -> Basis {
+    Basis::pinned(basis, repository)
 }
 
 /// A basis of one repository, `app`, at a tree of `tree`.
@@ -238,8 +237,8 @@ fn room() -> u64 {
 /// from the arithmetic it quotes: one turn at every bound, the loop's
 /// [`LOOP_MAX_TURNS`] of them, and what discovery and one selection leave
 /// of the per-job ceiling for it.
-const PUBLISHED_TURN: u64 = 51_620;
-const PUBLISHED_LOOP: u64 = 309_720;
+const PUBLISHED_TURN: u64 = 51_170;
+const PUBLISHED_LOOP: u64 = 307_020;
 const PUBLISHED_ROOM: u64 = 313_619;
 
 #[test]
@@ -432,6 +431,15 @@ fn each_member_changed(base: &Working) -> Vec<(&'static str, Working)> {
             with(&|w| w.basis = pinned(&one_repository('b'), "app")),
         ),
         (
+            "basis's repository",
+            with(&|w| w.basis.repository.push('x')),
+        ),
+        ("basis's tree", with(&|w| w.basis.tree.push('0'))),
+        (
+            "basis's digest",
+            with(&|w| w.basis.digest = digest_like('9')),
+        ),
+        (
             "constraints",
             with(&|w| w.constraints.push("another".into())),
         ),
@@ -460,11 +468,21 @@ fn the_working_digest_covers_everything_a_turn_is_shown() {
             digest,
             "the digest does not cover {member}"
         );
-        assert_ne!(
-            changed.shown(),
-            base.shown(),
-            "a turn is not shown {member}"
-        );
+        if member.starts_with("basis") {
+            // **Pinned and digested, never shown**: its ids and tree are the
+            // requester's text, and no turn's cost may depend on them.
+            assert_eq!(
+                changed.shown(),
+                base.shown(),
+                "a turn is shown the {member}"
+            );
+        } else {
+            assert_ne!(
+                changed.shown(),
+                base.shown(),
+                "a turn is not shown {member}"
+            );
+        }
     }
 }
 

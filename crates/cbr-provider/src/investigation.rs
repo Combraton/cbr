@@ -22,9 +22,10 @@
 //!
 //! **`working`** is what a turn is shown, and what the checkpoint's digest
 //! and id are taken over. The runtime fills its first seven members — the
-//! goal, the basis, the constraints, the artifact ids, what was inspected
-//! by path, lines and digest, the next chunk of the plan, and the turns
-//! left — and the model fills the last three, each bounded: its findings
+//! goal, the basis as the loop pins it ([`Basis`]), the constraints, the
+//! artifact ids, what was inspected by path, lines and digest, the next
+//! chunk of the plan, and the turns left — and the model fills the last
+//! three, each bounded: its findings
 //! with their support, its competing hypotheses and its unresolved
 //! questions. **`accounting`** is what the runtime counts — calls, tokens,
 //! repairs, the turn records, the instant — and is sealed with the
@@ -467,13 +468,62 @@ pub struct Pending {
     pub plan: String,
 }
 
+/// **What a loop's working state pins of its job's basis**: the repository
+/// its item's file is in, the tree that repository is pinned at, and the
+/// digest of the whole basis as canonical JSON.
+///
+/// **Bounded whatever the basis is.** The protocol lets a basis name 64
+/// repositories, each an id and a tree of 128 characters, beside three
+/// strings of 256; a working state that held it whole was a checkpoint of
+/// 160,389 bytes, and a turn that showed it cost six times what the loop's
+/// arithmetic allows, at that bound. The loop reads one file of one
+/// repository, so the rest of the basis is pinned by its digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Basis {
+    pub repository: String,
+    pub tree: String,
+    pub digest: String,
+}
+
+impl Basis {
+    /// What a loop over an item of `repository` pins of its job's `basis`.
+    pub fn pinned(basis: &Value, repository: &str) -> Basis {
+        let tree = list(basis, &["repositories"])
+            .iter()
+            .find(|entry| text(entry, &["id"]) == repository)
+            .map(|entry| text(entry, &["tree"]).to_string())
+            .unwrap_or_default();
+        Basis {
+            repository: repository.to_string(),
+            tree,
+            digest: cbr_encoding::digest_canonical(basis),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        object(vec![
+            ("repository", string(&self.repository)),
+            ("tree", string(&self.tree)),
+            ("digest", string(&self.digest)),
+        ])
+    }
+
+    fn from_value(value: &Value) -> Option<Basis> {
+        Some(Basis {
+            repository: value.get("repository")?.as_str()?.to_string(),
+            tree: value.get("tree")?.as_str()?.to_string(),
+            digest: value.get("digest")?.as_str()?.to_string(),
+        })
+    }
+}
+
 /// **The part of a checkpoint a turn is shown, and the part its digest
 /// covers.** The first seven members are the runtime's; the last three are
 /// the model's, each bounded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Working {
     pub goal: String,
-    pub basis: Value,
+    pub basis: Basis,
     pub constraints: Vec<String>,
     pub artifacts: Vec<String>,
     pub inspected: Vec<Inspected>,
@@ -551,7 +601,7 @@ impl Working {
     pub fn to_value(&self) -> Value {
         object(vec![
             ("goal", string(&self.goal)),
-            ("basis", self.basis.clone()),
+            ("basis", self.basis.to_value()),
             ("constraints", strings(&self.constraints)),
             ("artifacts", strings(&self.artifacts)),
             (
@@ -607,7 +657,7 @@ impl Working {
         let pending = value.get("pending")?;
         Some(Working {
             goal: value.get("goal")?.as_str()?.to_string(),
-            basis: value.get("basis")?.clone(),
+            basis: Basis::from_value(value.get("basis")?)?,
             constraints: strings_of(value.get("constraints")?)?,
             artifacts: strings_of(value.get("artifacts")?)?,
             inspected,
@@ -629,16 +679,15 @@ impl Working {
     }
 
     /// **The text a turn is shown for it**: every member but the digests,
-    /// which say nothing to a model, and the paths, because a loop reads
-    /// one file and a path is text the requester chose, at up to 1,024
-    /// characters a body would carry on every turn. Both are in the
-    /// digest, so what is shown is never wider than what is digested.
+    /// which say nothing to a model, the paths, because a loop reads one
+    /// file and a path is text the requester chose, at up to 1,024
+    /// characters a body would carry on every turn, and the basis, whose
+    /// repository id and tree are the requester's text too, at up to 128
+    /// characters each, and which the chunk a turn reads was taken at
+    /// already. All are in the digest, so what is shown is never wider
+    /// than what is digested, and no turn's cost depends on the basis.
     pub fn shown(&self) -> String {
         let mut text = format!("Goal: {}\n", self.goal);
-        text.push_str(&format!(
-            "Basis: {}\n",
-            String::from_utf8_lossy(&cbr_encoding::to_canonical(&self.basis))
-        ));
         if self.constraints.is_empty() {
             text.push_str("Constraints: none\n");
         } else {
