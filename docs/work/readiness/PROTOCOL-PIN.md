@@ -96,6 +96,19 @@ A derived artifact — a model transcript, a flow explanation, a rejected-approa
 
 The control fails — and the guard is broken — if that claim reports `multiple_lineages`, which is what happens the moment a derivation lists itself as its own root: two entries with complete, disjoint roots `{D1}` and `{D2}` satisfy rule 4 and the claim falsely reads as independently corroborated. Two model passes over the same log are not two sources. This control belongs in the M2 suite and gets its own mutant in M6.
 
+### What a loop seals, and CBR's one extension key (m5b)
+
+**The loop of [m5 READINESS §4](../m5/READINESS.md#termination-and-checkpoints) seals under three CBR-specific source kinds.** Two of them are derivation output, as the rule above requires:
+
+- **`cbr.loop.checkpoint`** is a loop's checkpoint, format `cbr-loop-checkpoint/1`, retention class `model-derivation`, producer `cbr-loop/1`. The provider seals it in its tick's own batch.
+- **`cbr.loop.finding`** is a loop's finding, format `cbr-loop-finding/1`, the same retention class. It is sealed through `evidence.upload.prepare`, `append` and `seal`, sent as CBR's own principal, so its `producer.principal` is CBR's as EVIDENCE §3 fixes it. **It is an artifact and not a claim**: nothing cites it as claim support, and the ancestry rule starts to act with `distill_investigation` (m5d), the first family whose output is cited that way.
+
+**The third is not derivation output.** `cbr.loop.chunk` is the bytes a turn read from the repository at the pinned tree, sealed with retention class `context-source` as a compiled source artifact is. A finding's citation names the chunk, so expanding it returns exactly the bytes the turn was shown. The plan named only the first two; the third was added because `context.expand` returns a whole artifact.
+
+**A turn's record is a derivation record**, source kind `model_derivation` as at m4d. It names its loop by a capture anchor of kind `context_loop`. The pinned schema allows any anchor kind of up to 64 characters and any id of up to 256.
+
+**The loop is asked for by the extension `combraton.github.io/cbr-loop`**, listed in `requires` on `context.request.submit` (CORE §5.1), **pending the owner's ruling (A)**. A provider that does not understand it refuses the request with `unsupported_required_feature` before any state change, so nothing prepares the request without its loop. The plan spelled the key `cbr/loop`, but the pinned `common.schema.json` requires an `extension_key` to be a domain with at least one dot, a slash and a name. That is why the key names the Combraton organisation's GitHub Pages domain; the spelling is part of ruling A. **CBR's own step 2 does not check an extension key against that pattern**: it checks only that a required key is present in `extensions`. That was true before m5b and is recorded as a follow-up. A stricter provider refuses a key that breaks the pattern as `invalid_envelope`, and the `cbr` client no longer sends one. None of this is a protocol change: `extensions` and `requires` are the pinned protocol's own mechanism.
+
 ## 4. Gaps found while reading the pinned contracts
 
 These are recorded now so they are not discovered mid-implementation and quietly worked around. None is a blocker for starting. Per the consumer handoff, a real gap costs a versioned protocol revision with a demonstrating fixture — never a locally widened schema or a private field.
