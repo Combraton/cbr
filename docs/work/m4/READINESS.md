@@ -127,10 +127,12 @@ Neither one loops. A retry loop against a shared quota is a denial of service ag
 | | Worst case, tokens | Against |
 |---|---:|---|
 | One item's selection | 39,612 | per-request 250,000 |
-| Discovery's terms step | 32,943 | per-request 250,000 |
-| Discovery's choice step | 91,453 | per-request 250,000 |
-| **The whole two-step flow**, each step counted with its one permitted repair and its count call | **373,188** | per-job 1,000,000 |
-| **Six such flows**, which is the six runs §9 names | **2,239,128** | m4e's run ceiling 5,000,000 |
+| Discovery's terms step | 32,951 | per-request 250,000 |
+| Discovery's choice step | 91,461 | per-request 250,000 |
+| **The whole two-step flow**, each step with every attempt it may make counted before it is sent | **489,192** | per-job 1,000,000 |
+| **Six such flows**, which is the six runs §9 names | **2,935,152** | m4e's run ceiling 5,000,000 |
+
+**Corrected at m5b.** The flow was published as 373,188 and six as 2,239,128, which is what m4e's runs and their records quote. That figure priced a step as three sends of one body — counted once, sent, repaired — but `Runtime::call` may count before the repair too, and the repair sends CBR's sentence or twice the generation, so a step can make four sends and the last two are the larger. `model::question_worst` computes it that way, `discovery::tests` pins the table from it, and `scripts/m4e_run.py` stops against it. The two single steps also moved by eight tokens each: they were framed as one message where admission frames the system instruction as a second. The stop arithmetic below stands as m4e ran it; its bound is the per-job ceiling, not the flow.
 
 **The figures above moved at m4f**, because both discovery steps now ask for room to reason: the live run measured `MiniMax-M2.7-highspeed` spending 277 to 512 output tokens thinking before it wrote anything, and truncating two of its three flows at the 512-token floor both steps had been sitting on. `budget::DISCOVERY_MIN_OUTPUT_TOKENS` is 2,048, and a test computes all four figures above from the real bodies and fails when the table drifts from them. **Selection's bound stays at `budget::MIN_OUTPUT_TOKENS`, and that is decided rather than open.** Nothing measured truncated there; raising a bound against no measurement is the estimating these constants exist to stop. The reviewer ruled on it at round 47, and it is recorded here as settled so that a later reader does not reopen it for want of a sentence.
 
@@ -138,7 +140,7 @@ Neither one loops. A retry loop against a shared quota is a denial of service ag
 
 **The run ceiling is per store, so the harness subtracts.** `Ledger::run_spend` sums the ledger it was opened over, and every run of §9 opens a new data directory; a ceiling handed to each launch unreduced is therefore the cap *once per run* rather than once. [`scripts/m4e_run.py`](../../../scripts/m4e_run.py) passes `--model-run-ceiling` to every launch as the cap **less what the launches before it spent**, so the 5,000,000 bounds the run and not the launch. Without that, six runs bounded only by the per-job ceiling of 1,000,000 could reach 6,000,000, and the stop below is checked before each run rather than after it for the same reason.
 
-**The flow is two questions per request — not per item, and not per discovered section.** That is the property the arithmetic rests on: discovery does not scale with what it finds, so a packet carrying eight discovered spans costs what a packet carrying one costs. Each question may be repaired once ([`model::REPAIRS`]) and counted once, so three sends apiece is the worst any step can do.
+**The flow is two questions per request — not per item, and not per discovered section.** That is the property the arithmetic rests on: discovery does not scale with what it finds, so a packet carrying eight discovered spans costs what a packet carrying one costs. Each question may be repaired once ([`model::REPAIRS`]) and each attempt may be counted before it is sent, so four sends apiece, the repair's the larger, is the worst any step can do (three, until m5b corrected it).
 
 **The investigation limit counts both of them**, and every other question too. At m4c the number gated: a model was asked for every item of any request whose budget was above zero, so it said *whether* and not *how much*. m4e adds two questions per request, and a limit that counted some kinds of call and not others would be two meanings for one number. So:
 

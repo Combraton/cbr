@@ -259,9 +259,14 @@ These bounds are already known to be needed, before any is sized:
 
 - **A part's worst call is 41,017 tokens.** That is a part at every bound (`PART_BYTES` of candidates as the body carries them, `PART_UNITS` ids, the widest labels and numbers, and the preamble at its widest), with a task larger than the protocol admits.
 - **A whole projection's worst case is 492,204**: that part, sent three times (counted once and repaired once, as discovery's arithmetic has it) for each of `MAX_PARTS` parts. `j2_run.py`'s `WORST_CASE_PROJECTION_TOKENS` is the same figure, read back across the boundary by a test.
-- **Beside discovery's published flow of 373,188, it is 865,392**, under the per-job ceiling of 1,000,000, asserted by a test.
+- **Beside discovery's flow it is 981,396**, under the per-job ceiling of 1,000,000, asserted by a test. It was 865,392 beside the 373,188 discovery published until m5b, below.
 
 m5a's figures were 40,680, 488,160 and 861,348. m5a-3 added the preamble, which says in counts what the floor carries and the room it leaves (at most `PREAMBLE_BYTES`, 142), and lengthened the instruction to ask what to add. Those two changes are the difference.
+
+**A question's worst case counts a count before every attempt, found at m5b.** `Runtime::call` counts whenever the local bound refuses on a figure a tighter one could admit, and it does so for a repair exactly as for a first attempt; and the repair is the larger body, CBR's repair sentence appended or the generation doubled. So one question can make four sends, not three of one body. `model::question_worst` computes it, and every figure below is that.
+
+- **Discovery's flow is 489,192**, not the 373,188 [M4 READINESS §3](../m4/READINESS.md#what-model-assisted-discovery-costs-against-the-three-ceilings) published: terms 127,576 and choice 361,616. `discovery::tests` now computes it that way, `scripts/m4e_run.py` stops against it, and m4's table carries the correction.
+- **J2's figures still use the three-send convention, and are not changed here.** Under the same rule a part costs 159,840, a projection 639,360, and **a projection beside discovery 1,128,552, over the per-job ceiling**. So m5a's claim that a request whose limit covers both is never refused by its own job's ceiling does not hold at every bound. Re-pinning J2 moves `projection::tests`, `j2_run.py`'s `WORST_CASE_PROJECTION_TOKENS` and J2's live estimates; that, or a smaller part, is the owner's to rule on, and is recorded as open.
 
 ## 9. The pull requests, each with its gate
 

@@ -375,12 +375,38 @@ fn cbrs_own_instruction_is_the_only_instruction_in_either_request() {
 // ---- what the flow can cost ---------------------------------------------
 
 /// The largest request a step can send: every candidate it may offer, each
-/// as long as retrieval's own per-span cap allows.
+/// as long as retrieval's own per-span cap allows, framed as admission
+/// frames it — the system instruction is a message too.
 fn worst_case(step: &Request) -> u64 {
     let serialized = step.serialize(crate::wire::Dialect::Responses);
-    crate::budget::input_bound(&serialized, step.messages.len())
-        .saturating_add(step.generation)
-        .saturating_add(crate::budget::SAFETY_MARGIN_TOKENS)
+    crate::budget::input_bound(
+        &serialized,
+        step.framed_messages(crate::wire::Dialect::Responses),
+    )
+    .saturating_add(step.generation)
+    .saturating_add(crate::budget::SAFETY_MARGIN_TOKENS)
+}
+
+/// **The whole flow's worst case**: both steps, each with every attempt it
+/// may make counted before it is sent and its repair the larger body
+/// ([`crate::model::question_worst`]).
+///
+/// m5b found the figure this replaced too low: it priced a step as three
+/// sends of one body — counted once, sent, repaired — where
+/// `Runtime::call` may count before the repair too, and the repair sends
+/// more words or twice the generation.
+fn flow_worst(task: &str) -> u64 {
+    let dialect = crate::wire::Dialect::Responses;
+    crate::model::question_worst(&propose("MiniMax-M3", task, &at_the_bound(SEEN)), dialect)
+        + crate::model::question_worst(
+            &choose(
+                "MiniMax-M3",
+                task,
+                &longest_terms(),
+                &at_the_bound(CANDIDATES),
+            ),
+            dialect,
+        )
 }
 
 /// Terms at the bound: as many as may be proposed, each as long as one
@@ -445,7 +471,7 @@ fn the_published_arithmetic_is_what_the_bodies_actually_cost() {
         &longest_terms(),
         &at_the_bound(CANDIDATES),
     ));
-    let flow = (terms + choose) * (2 + u64::from(crate::model::REPAIRS));
+    let flow = flow_worst(&task);
     assert_eq!(
         (terms, choose, flow, flow * 6),
         (
@@ -489,22 +515,14 @@ fn the_whole_flow_cannot_exhaust_a_job_or_a_run() {
     // **Two questions per request, not per item and not per discovered
     // section** — which is the property the number rests on: discovery
     // does not scale with what it finds. Each may be repaired once
-    // ([`crate::model::REPAIRS`]) and each may be counted once, so three
-    // sends apiece is the worst a step can do.
+    // ([`crate::model::REPAIRS`]) and each attempt may be counted before
+    // it is sent, so four sends apiece, the repair's the larger, is the
+    // worst a step can do.
     //
     // Against the per-job ceiling that bounds one job, and against
     // m4e's own run ceiling, which is what the whole milestone may
     // spend.
-    let task = "x".repeat(4096);
-    let terms = worst_case(&propose("MiniMax-M3", &task, &at_the_bound(SEEN)));
-    let choose = worst_case(&choose(
-        "MiniMax-M3",
-        &task,
-        &longest_terms(),
-        &at_the_bound(CANDIDATES),
-    ));
-    let sends = 2 + u64::from(crate::model::REPAIRS);
-    let flow = (terms + choose) * sends;
+    let flow = flow_worst(&"x".repeat(4096));
     assert!(
         flow < crate::budget::PER_JOB_TOKENS,
         "discovery alone can exhaust a job: {flow}"
@@ -562,7 +580,7 @@ fn the_harness_stops_against_the_same_worst_case_this_module_computes() {
 /// The four figures [READINESS §3] publishes.
 ///
 /// [READINESS §3]: ../../docs/work/m4/READINESS.md
-const PUBLISHED_TERMS: u64 = 32_943;
-const PUBLISHED_CHOOSE: u64 = 91_453;
-pub(crate) const PUBLISHED_FLOW: u64 = 373_188;
-const PUBLISHED_SIX_FLOWS: u64 = 2_239_128;
+const PUBLISHED_TERMS: u64 = 32_951;
+const PUBLISHED_CHOOSE: u64 = 91_461;
+pub(crate) const PUBLISHED_FLOW: u64 = 489_192;
+const PUBLISHED_SIX_FLOWS: u64 = 2_935_152;

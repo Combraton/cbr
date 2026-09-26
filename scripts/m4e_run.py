@@ -96,8 +96,9 @@ RUN_CEILING_TOKENS = 5_000_000
 # READINESS section 3: the worst a request's two-step discovery flow can
 # cost, computed by `discovery::tests` against the real constants rather
 # than estimated here. The run stops *before* a run that could cross the
-# stop, not after one that did.
-WORST_CASE_FLOW_TOKENS = 373_188
+# stop, not after one that did. It was 373,188 until m5b found that figure
+# counted a step's count once and priced its repair as its first attempt.
+WORST_CASE_FLOW_TOKENS = 489_192
 
 # READINESS section 7: the owner's word covers these three and no
 # others, and all three are public.

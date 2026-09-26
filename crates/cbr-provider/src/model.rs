@@ -671,6 +671,58 @@ pub struct Counted {
 /// envelope exists to prevent, arriving one polite retry at a time.
 pub const REPAIRS: u32 = 1;
 
+/// **The worst one question can cost**: its first attempt and each of its
+/// [`REPAIRS`] repairs, every one counted before it is sent, and each
+/// repair the more expensive of the two [`Runtime::ask`] can make — CBR's
+/// repair sentence appended, or the generation widened after a truncation.
+///
+/// [`Runtime::call`] counts whenever the local bound refuses on a figure a
+/// tighter one could admit, and it does so for a repair exactly as for a
+/// first attempt, so a question can make `2 × (1 + REPAIRS)` sends and the
+/// repair's are the larger. An arithmetic that counted a count once, or
+/// priced the repair as the first attempt, is lower than what the runtime
+/// can spend (m5b found discovery's published flow was).
+///
+/// The loop checks this against the job's ceiling before each turn, so the
+/// ledger never refuses a turn the loop asked.
+// Read by the arithmetic tests until the loop's check before each turn,
+// its first caller outside them, lands in the next commit.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn question_worst(body: &wire::request::Request, dialect: Dialect) -> u64 {
+    let counted = |body: &wire::request::Request| {
+        body.serialize_count(dialect).map_or(0, |count| {
+            budget::input_bound(&count, body.framed_messages(dialect))
+        })
+    };
+    let sent = |body: &wire::request::Request| {
+        budget::input_bound(&body.serialize(dialect), body.framed_messages(dialect))
+            .saturating_add(body.generation)
+            .saturating_add(budget::SAFETY_MARGIN_TOKENS)
+    };
+    let mut attempt = body.clone();
+    let mut total: u64 = 0;
+    for made in 0..=REPAIRS {
+        total = total
+            .saturating_add(counted(&attempt))
+            .saturating_add(sent(&attempt));
+        if made < REPAIRS {
+            let mut again = attempt.clone();
+            again.messages.push(wire::request::Message {
+                role: wire::request::Role::User,
+                text: wire::request::repair_instruction(&attempt.want).to_string(),
+            });
+            let mut wider = attempt.clone();
+            wider.generation = wire::request::widened(attempt.generation);
+            attempt = if counted(&again) + sent(&again) >= counted(&wider) + sent(&wider) {
+                again
+            } else {
+                wider
+            };
+        }
+    }
+    total
+}
+
 /// One question for a model, with the bounded repair that goes with it.
 pub struct Ask<'a> {
     pub job: &'a str,
